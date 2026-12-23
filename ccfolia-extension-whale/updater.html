@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<title>캐릭터 매니저 업그레이드</title>
+<style>
+*, *::before, *::after { box-sizing:border-box; margin:0; padding:0; }
+:root {
+  --bg:#121212; --bg2:#1a1a1a; --surface:#1e1e1e; --surface2:#292929; --accent:#dc004e;
+  --text:#fff; --text2:#c4c4c4; --text3:#7a7a7a; --border:rgba(255,255,255,.08); --border2:rgba(255,255,255,.14);
+}
+body { background:var(--bg); color:var(--text); font-family:'Segoe UI','Noto Sans KR',sans-serif; font-size:13px; line-height:1.6; }
+main { max-width:460px; margin:0 auto; padding:24px 20px; display:flex; flex-direction:column; gap:16px; }
+header { display:flex; align-items:center; gap:10px; }
+header img { width:32px; height:32px; border-radius:8px; }
+h1 { font-size:16px; }
+#version { color:var(--text2); font-size:12px; }
+#guide { background:var(--surface); border:1px solid var(--border2); border-radius:8px; padding:12px 14px; color:var(--text2); }
+#guide b { color:var(--text); }
+#guide p + p { margin-top:8px; }
+code { background:var(--surface2); border-radius:4px; padding:1px 5px; font-size:12px; color:var(--text); user-select:all; }
+button { border:none; border-radius:8px; padding:11px; font-size:14px; font-weight:600; cursor:pointer; background:#23853f; color:#fff; }
+button:hover:not(:disabled) { background:#1c6e34; }
+button:disabled { background:var(--surface2); color:var(--text3); cursor:default; }
+button:focus-visible { outline:2px solid var(--text); outline-offset:2px; }
+#status { min-height:42px; white-space:pre-line; color:var(--text2); }
+#status.error { color:#ff8a7d; }
+#status.success { color:#5fd17c; }
+[hidden] { display:none !important; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <img src="icons/icon48.png" alt="">
+    <div>
+      <h1>캐릭터 매니저 업그레이드</h1>
+      <div id="version">버전 확인 중...</div>
+    </div>
+  </header>
+  <div id="guide" hidden>
+    <p><b>처음 한 번만</b> 확장이 설치된 폴더를 선택해 주세요. 새로 설치할 위치가 아니라, 처음 설치할 때 골랐던 <code id="guide-dir"></code> 폴더입니다.</p>
+    <p>위치가 기억나지 않으면 주소창에 <code id="guide-url"></code>를 입력하고, 캐릭터 매니저의 <b>세부정보</b>에서 폴더 위치를 확인하세요.</p>
+    <p>브라우저가 파일 수정을 허용할지 물으면 <b>허용</b>을 눌러 주세요.</p>
+  </div>
+  <button id="run" disabled>업그레이드</button>
+  <div id="status" role="status"></div>
+</main>
+<script src="src/theme.js"></script>
+<script src="src/update-config.js"></script>
+<script src="updater.js"></script>
+</body>
+</html>

@@ -61,6 +61,9 @@ class FloatingPanel {
       #ccf-float.minimized #ccf-float-body { display:none; }
       .ccf-fb { background:none;border:none;cursor:pointer;color:var(--text3);font-size:12px;padding:2px 4px;border-radius:4px;line-height:1;display:inline-flex;align-items:center;justify-content:center; }
       .ccf-fb:hover { color:var(--text);background:rgba(var(--text-rgb),0.08); }
+      #ccf-float-update { color:#3ba55d;font-size:16px; }
+      #ccf-float-update:hover { color:#4fc373;background:rgba(59,165,93,0.18); }
+      #ccf-float-update[hidden] { display:none; }
       .ccf-fb.accent:hover { color:var(--accent);background:rgba(var(--accent-rgb),0.15); }
       .ccf-icon { width:1em;height:1em;display:inline-block;vertical-align:middle; }
       #ccf-float-body { display:flex;flex-direction:column;flex:1;min-height:0;border-radius:0 0 12px 12px;overflow:hidden; }
@@ -324,6 +327,7 @@ class FloatingPanel {
     el.id = 'ccf-float';
     el.innerHTML = `
       <div id="ccf-float-header">
+        <button class="ccf-fb" id="ccf-float-update" title="업그레이드" hidden>${ICONS.download}</button>
         <img src="${chrome.runtime.getURL('icons/icon48.png')}" style="width:20px;height:20px;border-radius:5px;flex-shrink:0">
         <div style="flex:1;min-width:0">
           <div style="font-size:11px;font-weight:600">캐릭터 매니저</div>
@@ -487,6 +491,22 @@ class FloatingPanel {
       } else {
         el.style.height = el.dataset.expandedHeight || '420px';
       }
+    });
+
+    // 업그레이드 — 새 버전이 있을 때만 버튼이 보인다 (세션이 길어질 수 있어 1시간마다 다시 확인)
+    const updateBtn = el.querySelector('#ccf-float-update');
+    const checkUpdate = () => {
+      if (!isContextValid()) return;
+      chrome.runtime.sendMessage({ type: 'CHECK_UPDATE' }).then(info => {
+        updateBtn.hidden = !info?.available;
+        if (info?.available) updateBtn.title = `업그레이드 (새 버전 ${info.latest})`;
+      }).catch(() => {});
+    };
+    checkUpdate();
+    setInterval(checkUpdate, 60 * 60 * 1000);
+    updateBtn.addEventListener('click', () => {
+      if (!guardContext()) return;
+      chrome.runtime.sendMessage({ type: 'OPEN_UPDATER' }).catch(() => {});
     });
 
     // 닫기 — 확장은 켜 둔 채 이 탭의 창만 숨긴다. 툴바의 확장 아이콘을 누르면

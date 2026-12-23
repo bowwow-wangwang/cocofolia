@@ -668,6 +668,15 @@ document.getElementById("btn-minimize").addEventListener("click", () => {
 
 $search.addEventListener("input", e => { state.search = e.target.value; render(); });
 
+// ── 업그레이드 (새 버전이 있을 때만 버튼 표시) ────────────────
+const $btnUpdate = document.getElementById("btn-update");
+$btnUpdate.innerHTML = ICONS.download;
+chrome.runtime.sendMessage({ type: "CHECK_UPDATE" }).then(info => {
+  $btnUpdate.hidden = !info?.available;
+  if (info?.available) $btnUpdate.title = `업그레이드 (새 버전 ${info.latest})`;
+}).catch(() => {});
+$btnUpdate.addEventListener("click", () => chrome.runtime.sendMessage({ type: "OPEN_UPDATER" }).catch(() => {}));
+
 // ── 초기 로드 ────────────────────────────────────────────────
 loadFromStorage();
 loadCaptureState();

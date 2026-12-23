@@ -3,6 +3,8 @@
 // ============================================================
 "use strict";
 
+importScripts("src/update-config.js");
+
 let managerWindowId = null;
 let activeCcfoliaTabId = null;
 
@@ -16,6 +18,57 @@ const stateReady = chrome.storage.session.get({ managerWindowId: null, activeCcf
 function saveState() {
   return chrome.storage.session.set({ managerWindowId, activeCcfoliaTabId }).catch(() => {});
 }
+
+// ── 새 버전 확인 ─────────────────────────────────────────────
+// 탭을 열 때마다 GitHub에 묻지 않도록 결과를 1시간 동안 저장해 두고 쓴다.
+const UPDATE_CHECK_TTL = 60 * 60 * 1000;
+async function checkUpdate(force) {
+  const manifest = chrome.runtime.getManifest();
+  const dir = getPackageDir(manifest);
+  if (!dir) return { available: false, latest: null };
+  let { update_check: saved } = await chrome.storage.local.get("update_check");
+  if (force || !saved || Date.now() - saved.at > UPDATE_CHECK_TTL) {
+    try {
+      const res = await fetch(`https://raw.githubusercontent.com/${UPDATE_REPO}/${UPDATE_BRANCH}/${dir}/manifest.json`, { cache: "no-store" });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      saved = { at: Date.now(), version: (await res.json()).version };
+      await chrome.storage.local.set({ update_check: saved });
+    } catch {
+      // 오프라인 등으로 실패하면 버튼은 이전 결과로 판단하고, 업그레이드 창에서는 실패로 알린다
+      if (force) saved = null;
+    }
+  }
+  const latest = saved?.version || null;
+  return { available: !!latest && isNewerVersion(latest, manifest.version), latest };
+}
+
+async function openUpdater(query = "") {
+  const url = chrome.runtime.getURL("updater.html");
+  const [opened] = await chrome.tabs.query({ url: `${url}*` });
+  if (opened) {
+    await chrome.windows.update(opened.windowId, { focused: true });
+    return;
+  }
+  await chrome.windows.create({ url: url + query, type: "popup", width: 500, height: 520 });
+}
+
+// 확장 화면이 열린 채로 재시작하면 그 창이 닫히지 않고 새 탭 화면으로 바뀌므로,
+// 업그레이드 창과 외부 창을 먼저 닫은 뒤 재시작한다.
+async function restartExtension() {
+  try {
+    const tabs = await chrome.tabs.query({ url: chrome.runtime.getURL("*") });
+    await chrome.tabs.remove(tabs.map(t => t.id));
+  } catch {}
+  chrome.runtime.reload();
+}
+
+// 업그레이드로 확장이 다시 시작된 직후 완료 화면을 띄운다
+chrome.runtime.onInstalled.addListener(async () => {
+  const { update_done: done } = await chrome.storage.local.get("update_done");
+  if (!done) return;
+  await chrome.storage.local.remove("update_done");
+  if (done === chrome.runtime.getManifest().version) openUpdater("?done=1");
+});
 
 // ── 매니저 창 열기 ───────────────────────────────────────────
 async function openManagerWindow(tabId) {
@@ -116,6 +169,21 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   // manager가 현재 탭 ID 요청
   if (msg.type === "GET_ACTIVE_TAB") {
     stateReady.then(() => sendResponse({ tabId: activeCcfoliaTabId }));
+    return true;
+  }
+
+  if (msg.type === "CHECK_UPDATE") {
+    checkUpdate(!!msg.force).then(sendResponse, () => sendResponse({ available: false, latest: null }));
+    return true;
+  }
+
+  if (msg.type === "RESTART_EXTENSION") {
+    restartExtension();
+    return;
+  }
+
+  if (msg.type === "OPEN_UPDATER") {
+    openUpdater().then(() => sendResponse({ ok: true }), () => sendResponse({ ok: false }));
     return true;
   }
 

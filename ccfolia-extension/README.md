@@ -55,7 +55,17 @@ CCFOLIA 방에 입장하면 캐릭터를 자동으로 감지하고, 폴더로 �
 1. `whale://extensions` 접속
 2. 우측 상단 **개발자 모드** 켜기
 3. **압축해제된 확장 프로그램을 로드합니다** 클릭
-4. `ccfolia-extension` 폴더 선택
+4. `ccfolia-extension-whale` 폴더 선택
+
+### 업그레이드
+새 버전이 나오면 창 맨 왼쪽에 초록색 ⬇ 버튼이 나타납니다.
+
+1. ⬇ 버튼 → **업그레이드** 클릭
+2. 처음 한 번만, 설치할 때 선택했던 폴더를 고르고 파일 수정을 허용
+3. 완료 창에서 **CCFOLIA 탭 새로고침** 클릭
+
+- git을 설치하지 않아도 됩니다. 확장 프로그램 페이지의 **개발자 모드**는 켜 두어야 합니다.
+- 설치 폴더의 파일을 새 버전으로 덮어쓰므로, 직접 고친 내용이 있다면 먼저 백업하세요.
 
 ---
 
@@ -82,6 +92,7 @@ ccfolia-extension/
 ├── background.js        # 서비스 워커 (창 관리, 메시지 중계)
 ├── popup.html / popup.js  # 툴바 아이콘 클릭 시 ON/OFF 팝업
 ├── manager.html / manager.js  # 외부 팝업 창 UI
+├── updater.html / updater.js  # 업그레이드 창
 ├── src/
 │   ├── content.js       # 페이지 감지, 캐릭터 스캔, 플로팅 UI, 자동 라벨
 │   └── inject.js        # Redux store 읽기 (MAIN world)
@@ -97,3 +108,4 @@ ccfolia-extension/
 
 - CCFOLIA 업데이트로 DOM 구조가 바뀌면 캐릭터 감지가 안 될 수 있습니다. 이 경우 `src/content.js`의 셀렉터 수정이 필요합니다.
 - 캐릭터 데이터는 브라우저 로컬 스토리지(`chrome.storage.local`)에만 저장되며, 외부 서버로 전송되지 않습니다.
+- 새 버전을 확인하고 받을 때만 GitHub에 접속하며, 이때 캐릭터 데이터는 보내지 않습니다.
