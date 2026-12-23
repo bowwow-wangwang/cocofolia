@@ -1,0 +1,302 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<title>CCFOLIA 캐릭터 매니저</title>
+<style>
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+:root {
+  /* 아래는 기본("코코포리아") 테마 값 — theme.js가 로드되면 저장된 커스텀 테마로
+     즉시 덮어쓴다. JS가 뜨기 전 첫 페인트에서도 색이 정상적으로 보이도록 하는 용도. */
+  --bg: #121212; --bg2: #1a1a1a; --bg3: #262626;
+  --surface: #1e1e1e; --surface2: #292929;
+  --accent: #dc004e; --accent2: #ff4081;
+  --accent-rgb: 220,0,78; --text-rgb: 255,255,255;
+  --accent-soft: rgba(220,0,78,0.18);
+  --text: #ffffff; --text2: #c4c4c4; --text3: #7a7a7a;
+  --border: rgba(255,255,255,0.08); --border2: rgba(255,255,255,0.14);
+  --red: #ff6b5b;
+}
+html { width:100%; height:100%; background:var(--bg); }
+body { width:100%; height:100%; background:var(--bg); color:var(--text); font-family:'Segoe UI','Noto Sans KR',sans-serif; font-size:13px; display:flex; flex-direction:column; overflow:hidden; margin:0; padding:0; }
+
+/* 헤더 */
+.header { background:var(--bg2); border-bottom:1px solid var(--border); padding:10px 12px; display:flex; align-items:center; gap:8px; flex-shrink:0; }
+.header-logo { width:26px; height:26px; border-radius:7px; display:flex; align-items:center; justify-content:center; flex-shrink:0; overflow:hidden; }
+.header-info { flex:1; min-width:0; }
+.header-title { font-size:12px; font-weight:600; }
+.header-room { font-size:10px; color:var(--text3); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.header-room.active { color:var(--accent); }
+.hbtn { background:none; border:none; cursor:pointer; color:var(--text3); font-size:13px; padding:3px 5px; border-radius:4px; line-height:1; display:inline-flex; align-items:center; justify-content:center; }
+.hbtn:hover { color:var(--text); background:rgba(var(--text-rgb),0.08); }
+.hbtn.active { color:var(--accent2); }
+.ccf-icon { width:1em; height:1em; display:inline-block; vertical-align:middle; }
+
+/* 툴바 */
+.toolbar { background:var(--bg2); border-bottom:1px solid var(--border); padding:7px 10px; display:flex; align-items:center; gap:6px; flex-shrink:0; }
+.toolbar input { flex:1; background:var(--surface); border:1px solid var(--border2); border-radius:5px; padding:4px 8px; color:var(--text); font-size:12px; outline:none; }
+.toolbar input::placeholder { color:var(--text3); }
+.toolbar input:focus { border-color:var(--accent); }
+.btn-sm { background:var(--surface2); border:1px solid var(--border2); border-radius:5px; padding:4px 8px; color:var(--text2); font-size:12px; cursor:pointer; white-space:nowrap; }
+.btn-sm:hover { background:var(--accent-soft); border-color:var(--accent); color:var(--accent2); }
+
+/* 장면 캡처 상태 바 — 캡처 모드가 켜져 있을 때만 나타남 */
+#capture-bar { display:none; background:var(--bg2); border-bottom:1px solid var(--border); padding:6px 10px; align-items:center; gap:6px; flex-shrink:0; flex-wrap:wrap; }
+#capture-bar.show { display:flex; }
+.cap-order-toggle { display:flex; gap:4px; }
+.cap-order-btn { background:var(--surface2); border:1px solid var(--border2); border-radius:5px; padding:3px 7px; color:var(--text2); font-size:11px; cursor:pointer; white-space:nowrap; }
+.cap-order-btn:hover { background:var(--accent-soft); border-color:var(--accent); color:var(--accent2); }
+.cap-order-btn.active { background:var(--accent); border-color:var(--accent); color:#fff; font-weight:600; }
+.cap-count { font-size:11px; color:var(--accent2); font-weight:600; white-space:nowrap; }
+
+/* 메인 레이아웃 */
+.main { display:flex; flex:1; min-height:0; }
+
+/* 캐릭터 목록 */
+.char-panel { width:160px; flex-shrink:0; display:flex; flex-direction:column; border-right:1px solid var(--border); }
+.char-list { flex:1; overflow-y:auto; padding:6px; scrollbar-width:thin; scrollbar-color:var(--surface2) transparent; }
+.char-list::-webkit-scrollbar { width:3px; }
+.char-list::-webkit-scrollbar-thumb { background:var(--surface2); border-radius:3px; }
+
+/* 서브패널 (스탠딩) */
+.sub-panel { flex:1; display:flex; flex-direction:column; background:var(--bg); }
+.sub-header { padding:6px 10px; border-bottom:1px solid var(--border); font-size:11px; font-weight:600; color:var(--accent2); background:var(--surface); flex-shrink:0; display:flex; align-items:center; gap:4px; }
+#sub-header-title { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+#size-slider { width:64px; height:14px; flex-shrink:0; accent-color:var(--accent); cursor:pointer; }
+.size-value { font-size:9px; color:var(--text3); flex-shrink:0; min-width:28px; text-align:right; font-variant-numeric:tabular-nums; }
+#btn-crop-region { background:none; border:none; color:var(--text3); cursor:pointer; padding:2px; border-radius:4px; flex-shrink:0; font-size:12px; display:flex; align-items:center; }
+#btn-crop-region:hover { color:var(--text); background:rgba(var(--text-rgb),0.1); }
+#btn-crop-region:disabled { opacity:0.3; cursor:default; }
+#btn-crop-region:disabled:hover { background:none; }
+
+/* 스탠딩 크롭 영역 설정 오버레이 */
+#crop-overlay {
+  display:none; position:fixed; inset:0; background:rgba(0,0,0,0.85);
+  z-index:210; align-items:center; justify-content:center;
+}
+#crop-overlay.show { display:flex; }
+.crop-modal {
+  background:var(--bg2); border:1px solid var(--border2);
+  border-radius:12px; padding:16px; width:min(300px, 90vw); box-shadow:0 8px 40px rgba(0,0,0,0.6);
+}
+.crop-modal-title { font-size:12.5px; font-weight:700; margin-bottom:10px; }
+.crop-modal-title span { color:var(--accent2); }
+.crop-source-frame { position:relative; width:100%; margin:0 auto; touch-action:none; line-height:0; }
+.crop-source-frame img { width:100%; height:auto; display:block; border-radius:6px; }
+.crop-box { position:absolute; border:2px solid var(--accent); box-shadow:0 0 0 2000px rgba(0,0,0,0.45); cursor:move; border-radius:3px; }
+.crop-box .crop-handle {
+  position:absolute; right:-7px; bottom:-7px; width:14px; height:14px; border-radius:50%;
+  background:var(--accent); border:2px solid var(--bg2); cursor:nwse-resize;
+}
+.crop-hint { font-size:10.5px; color:var(--text3); margin-top:10px; line-height:1.6; }
+.crop-actions { display:flex; align-items:center; gap:6px; margin-top:12px; }
+.crop-actions .btn-sm.crop-save { background:var(--accent); border-color:var(--accent); color:#fff; font-weight:600; }
+.crop-actions .btn-sm.crop-save:hover { background:var(--accent2); }
+.sub-list { flex:1; overflow-y:auto; padding:6px; scrollbar-width:thin; scrollbar-color:var(--surface2) transparent; display:grid; grid-template-columns:1fr 1fr; gap:5px; align-content:start; }
+.sub-list::-webkit-scrollbar { width:3px; }
+.sub-list::-webkit-scrollbar-thumb { background:var(--surface2); border-radius:3px; }
+.face-item { display:flex; flex-direction:column; align-items:center; gap:4px; padding:5px 4px; border-radius:6px; background:rgba(var(--text-rgb),0.03); border:1px solid transparent; cursor:default; }
+.face-item:hover { background:var(--surface); border-color:var(--border); }
+.face-thumb-wrap { width:100%; aspect-ratio:1/1; border-radius:5px; overflow:hidden; background:var(--bg3); position:relative; }
+.face-thumb { width:100%; height:100%; object-fit:cover; object-position:top center; display:block; }
+.face-thumb-empty { width:100%; aspect-ratio:1/1; border-radius:5px; background:var(--bg3); display:flex; align-items:center; justify-content:center; font-size:24px; }
+.face-label { font-size:10px; color:var(--text); text-align:center; word-break:break-all; line-height:1.3; width:100%; }
+.face-label.empty { color:var(--text3); font-style:italic; }
+.sub-empty { padding:20px 12px; text-align:center; font-size:11px; color:var(--text3); line-height:1.7; grid-column:1/-1; }
+
+/* 폴더 */
+.folder { margin-bottom:3px; }
+.folder-header { display:flex; align-items:center; gap:5px; padding:5px 7px; border-radius:5px; background:var(--surface); border:1px solid var(--border); cursor:pointer; user-select:none; }
+.folder-header:hover { background:var(--surface2); }
+.folder-header.drag-over { background:var(--accent-soft) !important; border-color:var(--accent) !important; }
+.folder-arrow { font-size:9px; color:var(--text3); transition:transform .2s; flex-shrink:0; display:inline-flex; align-items:center; }
+.folder.open .folder-arrow { transform:rotate(90deg); }
+.folder-name { flex:1; font-size:11px; font-weight:500; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.folder-count { font-size:10px; color:var(--text3); background:var(--bg3); padding:1px 5px; border-radius:7px; }
+.fbtn { background:none; border:none; cursor:pointer; color:var(--text3); font-size:10px; padding:2px 3px; border-radius:3px; display:inline-flex; align-items:center; justify-content:center; }
+.fbtn:hover { color:var(--text); background:rgba(var(--text-rgb),0.08); }
+.fbtn.del:hover { color:var(--red); }
+.folder-body { padding:2px 0 2px 12px; display:none; }
+.folder.open .folder-body { display:block; }
+.folder-body.drag-over { background:rgba(var(--accent-rgb),0.08); border-radius:4px; }
+.drop-hint { padding:5px 6px; font-size:10px; color:var(--text3); text-align:center; }
+
+/* 캐릭터 아이템 */
+.char-item { display:flex; align-items:center; gap:6px; padding:5px 7px; border-radius:5px; cursor:pointer; margin-bottom:2px; border:1px solid transparent; }
+.char-item:hover { background:var(--surface); border-color:var(--border); }
+.char-item.active { background:var(--accent-soft); border-color:var(--accent); }
+.char-item.dragging { opacity:.4; }
+.char-avatar { width:22px; height:22px; border-radius:50%; background:var(--bg3); display:flex; align-items:center; justify-content:center; font-size:10px; font-weight:600; flex-shrink:0; color:var(--accent2); overflow:hidden; }
+.char-avatar-img { width:100%; height:100%; object-fit:cover; object-position:top center; }
+.char-name { flex:1; font-size:11px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.char-del { background:none; border:none; cursor:pointer; color:var(--text3); font-size:10px; padding:1px 3px; border-radius:3px; opacity:0; display:inline-flex; align-items:center; justify-content:center; }
+.char-item:hover .char-del { opacity:1; }
+.char-del:hover { color:var(--red); }
+.unfoldered-label { font-size:10px; color:var(--text3); padding:4px 4px 2px; }
+
+/* 빈 상태 */
+.empty { text-align:center; padding:24px 12px; color:var(--text3); font-size:11px; line-height:1.7; }
+.empty-icon { font-size:24px; margin-bottom:8px; opacity:.5; }
+
+/* 로딩 오버레이 */
+#loading-overlay { display:none; position:fixed; inset:0; background:rgba(18,18,18,0.92); z-index:100; flex-direction:column; align-items:center; justify-content:center; gap:10px; }
+#loading-overlay.show { display:flex; }
+.spinner { width:26px; height:26px; border:3px solid rgba(var(--accent-rgb),0.3); border-top-color:var(--accent); border-radius:50%; animation:spin .7s linear infinite; }
+@keyframes spin { to { transform:rotate(360deg); } }
+#loading-text { font-size:11px; color:var(--text2); text-align:center; line-height:1.6; white-space:pre-line; }
+
+/* 토스트 */
+#toast { position:fixed; bottom:10px; left:50%; transform:translateX(-50%) translateY(8px); background:var(--surface2); border:1px solid var(--border2); border-radius:6px; padding:6px 14px; font-size:11px; opacity:0; transition:all .2s; pointer-events:none; white-space:nowrap; display:flex; align-items:center; gap:5px; }
+#toast.show { opacity:1; transform:translateX(-50%) translateY(0); }
+#toast.success { border-color:var(--accent); color:var(--accent); }
+#toast.error { border-color:var(--red); color:var(--red); }
+
+/* 폴더 이름 입력 */
+.name-input { background:transparent; border:none; border-bottom:1px solid var(--accent); color:var(--text); font-size:11px; font-weight:500; outline:none; flex:1; padding:0; width:100%; }
+
+/* 연결 없음 */
+.no-connection { text-align:center; padding:30px 16px; color:var(--text3); font-size:11px; line-height:1.8; }
+
+/* 접기/열기 */
+body.collapsed .room-bar,
+body.collapsed .toolbar,
+body.collapsed #capture-bar,
+body.collapsed .main,
+body.collapsed #toast,
+body.collapsed #loading-overlay,
+body.collapsed #img-overlay { display:none !important; }
+body.collapsed {
+  overflow:hidden;
+  height:auto !important;
+  min-height:0 !important;
+  background:var(--bg2) !important;  /* 헤더 색과 맞춤 */
+}
+html:has(body.collapsed) {
+  background:var(--bg2) !important;
+  height:auto !important;
+  min-height:0 !important;
+  overflow:hidden !important;
+}
+
+/* 이미지 확대 오버레이 */
+#img-overlay {
+  display:none; position:fixed; inset:0;
+  background:rgba(0,0,0,0.85);
+  z-index:200; flex-direction:column;
+  align-items:center; justify-content:center;
+  cursor:pointer;
+}
+#img-overlay.show { display:flex; }
+#img-overlay img {
+  max-width:90%; max-height:80%;
+  object-fit:contain; object-position:top center;
+  border-radius:10px;
+  box-shadow:0 8px 40px rgba(0,0,0,0.6);
+  cursor:default;
+}
+#img-overlay-label {
+  margin-top:10px; font-size:12px;
+  color:rgba(255,255,255,0.7);
+  pointer-events:none;
+}
+#img-overlay-close {
+  position:absolute; top:12px; right:14px;
+  background:rgba(255,255,255,0.1); border:none;
+  color:#fff; font-size:18px; width:32px; height:32px;
+  border-radius:50%; cursor:pointer; display:flex;
+  align-items:center; justify-content:center; line-height:1;
+}
+#img-overlay-close:hover { background:rgba(255,255,255,0.2); }
+.face-item { cursor:pointer; }
+.no-connection .icon { font-size:28px; margin-bottom:10px; opacity:.5; }
+</style>
+</head>
+<body>
+
+<div class="header">
+  <div class="header-logo"><img src="icons/icon48.png" style="width:26px;height:26px;border-radius:7px;"></div>
+  <div class="header-info">
+    <div class="header-title">캐릭터 매니저</div>
+    <div class="header-room" id="room-label">CCFOLIA 방에 입장해 주세요</div>
+  </div>
+  <button class="hbtn" id="btn-rescan" title="재스캔"></button>
+  <button class="hbtn" id="btn-autofill" title="자동 라벨: ON (클릭하여 끄기)" style="color:var(--accent)"></button>
+  <button class="hbtn" id="btn-capture" title="장면 캡처"></button>
+  <button class="hbtn" id="btn-minimize" title="접기"></button>
+</div>
+
+<div id="capture-bar">
+  <div class="cap-order-toggle">
+    <button class="cap-order-btn active" id="cap-order-time" title="여러 탭에 나눠 친 채팅도 실제 시각 순서로 정렬됩니다">시간순</button>
+    <button class="cap-order-btn" id="cap-order-click" title="체크한 순서 그대로 정렬됩니다">클릭순</button>
+  </div>
+  <span class="cap-count" id="cap-count">0개 선택됨</span>
+  <button class="btn-sm" id="btn-cap-preview">미리보기</button>
+  <button class="btn-sm" id="btn-cap-cancel">취소</button>
+</div>
+
+<div class="toolbar">
+  <input type="text" id="search-input" placeholder="캐릭터 검색..." />
+  <button class="btn-sm" id="btn-add-folder">＋ 폴더</button>
+</div>
+
+<div class="main">
+  <!-- 캐릭터 목록 -->
+  <div class="char-panel">
+    <div class="char-list" id="char-list">
+      <div class="empty"><div class="empty-icon"><svg class="ccf-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"></rect><circle cx="8" cy="8" r="1.3" fill="currentColor" stroke="none"></circle><circle cx="16" cy="8" r="1.3" fill="currentColor" stroke="none"></circle><circle cx="12" cy="12" r="1.3" fill="currentColor" stroke="none"></circle><circle cx="8" cy="16" r="1.3" fill="currentColor" stroke="none"></circle><circle cx="16" cy="16" r="1.3" fill="currentColor" stroke="none"></circle></svg></div>방에 입장하면<br>캐릭터가 자동으로<br>스캔됩니다</div>
+    </div>
+  </div>
+
+  <!-- 서브패널 (스탠딩 미리보기) -->
+  <div class="sub-panel">
+    <div class="sub-header" id="sub-header" title="스탠딩 썸네일 크기를 자유롭게 조절합니다. 슬라이더에서 손을 떼면 창 너비도 같이 맞춰져요 (직접 창 가장자리를 드래그해서 조절할 수도 있어요)">
+      <span id="sub-header-title">스탠딩 미리보기</span>
+      <button id="btn-crop-region" title="이 캐릭터의 스탠딩 미리보기 크롭 영역 설정" disabled></button>
+      <input type="range" id="size-slider" min="45" max="220" step="1">
+      <span class="size-value" id="size-value">70px</span>
+    </div>
+    <div class="sub-list" id="sub-list">
+      <div class="sub-empty">캐릭터를 클릭하면<br>스탠딩 정보가 표시됩니다</div>
+    </div>
+  </div>
+</div>
+
+<!-- 로딩 오버레이 -->
+<div id="loading-overlay">
+  <div class="spinner"></div>
+  <div id="loading-text">캐릭터 정보 불러오는 중...</div>
+</div>
+
+<div id="toast"></div>
+
+<!-- 이미지 확대 오버레이 -->
+<div id="img-overlay">
+  <button id="img-overlay-close"></button>
+  <img id="img-overlay-img" src="" alt="">
+  <div id="img-overlay-label"></div>
+</div>
+
+<!-- 스탠딩 크롭 영역 설정 오버레이 -->
+<div id="crop-overlay">
+  <div class="crop-modal">
+    <div class="crop-modal-title">미리보기 영역 설정 — <span id="crop-char-name"></span></div>
+    <div class="crop-source-frame" id="crop-source-frame">
+      <img id="crop-source-img" src="" alt="">
+      <div class="crop-box" id="crop-box"><div class="crop-handle" id="crop-handle"></div></div>
+    </div>
+    <div class="crop-hint">박스 안을 드래그하면 이동, 손잡이(●)로 크기 조절 — 정사각형 비율 고정, 이 캐릭터의 모든 스탠딩에 함께 적용됩니다.</div>
+    <div class="crop-actions">
+      <button class="btn-sm" id="crop-reset">기본값으로</button>
+      <span style="flex:1"></span>
+      <button class="btn-sm" id="crop-cancel">취소</button>
+      <button class="btn-sm crop-save" id="crop-save">저장</button>
+    </div>
+  </div>
+</div>
+
+<script src="src/icons.js"></script>
+<script src="src/theme.js"></script>
+<script src="manager.js"></script>
+</body>
+</html>

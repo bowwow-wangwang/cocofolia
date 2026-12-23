@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <style>
+    :root {
+      /* 기본("코코포리아") 테마 값 — theme.js가 로드되면 저장된 커스텀 테마로 즉시 덮어쓴다 */
+      --bg: #121212; --bg2: #1a1a1a; --bg3: #262626;
+      --surface: #1e1e1e; --surface2: #292929;
+      --accent: #dc004e; --accent2: #ff4081;
+      --accent-rgb: 220,0,78; --text-rgb: 255,255,255;
+      --text: #ffffff; --text2: #c4c4c4; --text3: #7a7a7a;
+      --border: rgba(255,255,255,0.08); --border2: rgba(255,255,255,0.14);
+    }
+    * { box-sizing: border-box; }
+    body {
+      width: 300px;
+      padding: 14px 16px 16px;
+      font-family: 'Segoe UI', 'Noto Sans KR', sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      margin: 0;
+    }
+    .row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .label { font-size: 13px; font-weight: 600; }
+    .sublabel { font-size: 10px; color: var(--text3); margin-top: 2px; }
+    .toggle {
+      position: relative;
+      width: 44px;
+      height: 24px;
+      flex-shrink: 0;
+    }
+    .toggle input { opacity: 0; width: 0; height: 0; }
+    .slider {
+      position: absolute;
+      inset: 0;
+      background: var(--bg3);
+      border-radius: 24px;
+      cursor: pointer;
+      transition: background 0.2s;
+    }
+    .slider::before {
+      content: '';
+      position: absolute;
+      width: 18px;
+      height: 18px;
+      left: 3px;
+      top: 3px;
+      background: #ffffff;
+      border-radius: 50%;
+      transition: transform 0.2s, background 0.2s;
+    }
+    input:checked + .slider { background: rgba(var(--accent-rgb),0.3); }
+    input:checked + .slider::before { transform: translateX(20px); background: var(--accent); }
+
+    .section-title {
+      font-size: 10.5px; font-weight: 700; color: var(--text3);
+      text-transform: uppercase; letter-spacing: 0.04em;
+      margin: 16px 0 8px; padding-top: 14px; border-top: 1px solid var(--border);
+    }
+
+    .theme-chips { display: flex; gap: 6px; flex-wrap: wrap; }
+    .theme-chip {
+      flex: 1; min-width: 62px; border-radius: 8px; border: 1.5px solid var(--border2);
+      background: var(--surface); cursor: pointer; padding: 6px 4px; text-align: center;
+    }
+    .theme-chip.selected { border-color: var(--accent); }
+    .theme-chip .dot {
+      width: 14px; height: 14px; border-radius: 50%; margin: 0 auto 4px;
+      border: 1px solid var(--border2);
+    }
+    .theme-chip .chip-name { font-size: 9.5px; color: var(--text2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .theme-chip.selected .chip-name { color: var(--text); font-weight: 700; }
+    .theme-chip.empty .chip-name { color: var(--text3); font-style: italic; }
+
+    .theme-editor { margin-top: 10px; display: none; }
+    .theme-editor.show { display: block; }
+    #theme-name {
+      width: 100%; background: var(--surface); border: 1px solid var(--border2); border-radius: 6px;
+      padding: 6px 8px; color: var(--text); font-size: 12px; margin-bottom: 8px; outline: none;
+    }
+    #theme-name:focus { border-color: var(--accent); }
+    .color-row { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; }
+    .color-row .c-label { width: 46px; flex-shrink: 0; font-size: 11px; color: var(--text2); }
+    .color-row input[type=color] {
+      width: 26px; height: 24px; flex-shrink: 0; border: 1px solid var(--border2); border-radius: 5px;
+      background: none; cursor: pointer; padding: 0;
+    }
+    .color-row input[type=text] {
+      flex: 1; min-width: 0; background: var(--surface); border: 1px solid var(--border2); border-radius: 5px;
+      padding: 0 7px; height: 24px; color: var(--text); font-size: 11px; font-family: monospace; outline: none;
+    }
+    .color-row input[type=text]:focus { border-color: var(--accent); }
+
+    #theme-save {
+      width: 100%; margin-top: 6px; background: var(--accent); border: none; border-radius: 6px;
+      padding: 7px 0; color: #fff; font-size: 12px; font-weight: 600; cursor: pointer;
+    }
+    #theme-save:hover { background: var(--accent2); }
+    .theme-hint { font-size: 9.5px; color: var(--text3); line-height: 1.5; margin-top: 8px; }
+  </style>
+</head>
+<body>
+  <div class="row">
+    <div>
+      <div class="label">캐릭터 매니저</div>
+      <div class="sublabel" id="status">활성화됨</div>
+    </div>
+    <label class="toggle">
+      <input type="checkbox" id="toggle" checked>
+      <span class="slider"></span>
+    </label>
+  </div>
+
+  <div class="section-title">색상 테마</div>
+  <div class="theme-chips" id="theme-chips"></div>
+
+  <div class="theme-editor" id="theme-editor">
+    <input type="text" id="theme-name" placeholder="테마 이름" maxlength="16">
+    <div class="color-row">
+      <span class="c-label">배경색</span>
+      <input type="color" id="c-bg"><input type="text" id="c-bg-hex" maxlength="7">
+    </div>
+    <div class="color-row">
+      <span class="c-label">표면색</span>
+      <input type="color" id="c-surface"><input type="text" id="c-surface-hex" maxlength="7">
+    </div>
+    <div class="color-row">
+      <span class="c-label">포인트색</span>
+      <input type="color" id="c-accent"><input type="text" id="c-accent-hex" maxlength="7">
+    </div>
+    <div class="color-row">
+      <span class="c-label">글자색</span>
+      <input type="color" id="c-text"><input type="text" id="c-text-hex" maxlength="7">
+    </div>
+    <button id="theme-save">이 슬롯에 저장</button>
+    <div class="theme-hint">색을 바꾸면 이 창에서 바로 미리 보여요. "저장"을 눌러야 실제로 적용됩니다.</div>
+  </div>
+
+  <script src="src/theme.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>
