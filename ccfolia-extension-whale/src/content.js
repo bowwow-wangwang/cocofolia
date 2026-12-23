@@ -18,6 +18,7 @@ function showFloatToast(msg, type) {
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area === 'sync' && changes.extension_enabled != null) {
       roomWatcher.applyExtensionEnabled(changes.extension_enabled.newValue);
+      bgmSearch.update();
     }
   });
 
@@ -73,6 +74,12 @@ function showFloatToast(msg, type) {
     captureSelection,
     bgCropEditor,
     gifExporter,
+  });
+
+  // ── BGM 창 검색 ──────────────────────────────────────────────
+  const bgmSearch = new BgmSearch({
+    isEnabled: () => roomWatcher.extensionEnabled && !!getRoomId(),
+    showToast: (msg, type) => floatingPanel.showToast(msg, type),
   });
 
   // ── 방 변경 감지 ─────────────────────────────────────────────

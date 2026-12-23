@@ -121,6 +121,36 @@
     });
   });
 
+  // BGM 창: 지금 불러온 곡과 탭, 재생 중인 곡을 알려주고, 탭 버튼과 곡 줄에 고유 ID를 표시한다
+  window.addEventListener('__ccfolia_media_request', () => {
+    let detail = null;
+    try {
+      const { entities, app } = findStore().getState();
+      const list = e => Object.values(e?.entities || {}).filter(Boolean);
+      const songs = list(entities.userMedia);
+      const roomId = location.pathname.match(/\/rooms\/([^/?#]+)/)?.[1];
+      const room = entities.rooms?.entities?.[roomId];
+      const urls = [room?.mediaUrl, room?.soundUrl].filter(Boolean);
+      detail = {
+        group: app.state.userMediumListGroup,
+        tab: app.state.userMediumListLibraryTab,
+        selecting: !!app.state.selectingMedia,
+        dirs: list(entities.userMediumDirectories).sort((a, b) => a.order - b.order).map(d => ({ id: d._id, name: d.name || '' })),
+        songs: songs.sort((a, b) => a.order - b.order).map(m => ({ id: m._id, name: m.name || '', dir: m.dir })),
+        playing: songs.filter(m => m.url && urls.includes(m.url)).map(m => m._id),
+      };
+      const tag = (el, prop, key) => {
+        const id = findRowId(el, prop);
+        if (id) el.dataset[key] = id;
+        else delete el.dataset[key];
+      };
+      const drawer = document.querySelector('[class*="MuiDrawer-paper"] form input[name="url"]')?.closest('[class*="MuiDrawer-paper"]');
+      drawer?.querySelectorAll('header [role="button"], header [role="tab"]').forEach(el => tag(el, 'value', 'ccfMediaDir'));
+      drawer?.querySelectorAll('[class*="MuiDialogContent-root"] [class*="MuiListItem-root"]').forEach(el => tag(el, 'mediumId', 'ccfMediaId'));
+    } catch {}
+    window.dispatchEvent(new CustomEvent('__ccfolia_media_response', { detail }));
+  });
+
   // content script의 요청을 받아 응답
   window.addEventListener('__ccfolia_store_request', () => {
     const data = readStore();
