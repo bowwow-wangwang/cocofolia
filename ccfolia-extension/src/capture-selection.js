@@ -41,6 +41,7 @@ class CaptureSelection {
     this.captureOrderMode = 'time'; // 'time' | 'click' — 캡처 미리보기에서의 메시지 정렬 기준
     this.$capBar = null;
     this.capToastTimer = null;
+    this.drag = null; // 드래그 선택 중일 때의 상태 (startDragSelect 참고)
   }
 
   // 대사/지문 파싱 — 괄호 깊이만 추적, 안의 따옴표·대괄호는 무시하고 소괄호 짝만 본다
@@ -81,7 +82,6 @@ class CaptureSelection {
   // 실제 작성 시각 — inject.js가 CCFOLIA 데이터에서 읽어 준 값을 우선 쓰고(이벤트는 동기로 처리된다),
   // 못 읽었을 때만 화면의 글자를 해석한다.
   getMessageTime(item, timeText) {
-    window.dispatchEvent(new Event('__ccfolia_tag_messages'));
     const exact = Number(item.dataset.ccfMsgTime);
     return exact > 0 ? exact : this.parseMessageTimestamp(timeText);
   }
@@ -117,21 +117,28 @@ class CaptureSelection {
       chk = document.createElement('button');
       chk.type = 'button';
       chk.className = 'ccf-capchk';
-      chk.title = '캡처에 포함';
+      chk.title = '캡처에 포함 (누른 채 위아래로 끌면 한 번에 선택)';
       item.appendChild(chk);
+      chk.addEventListener('pointerdown', e => {
+        if (e.button !== 0) return;
+        e.preventDefault(); e.stopPropagation();
+        this.startDragSelect(item, e);
+      });
+      // 마우스는 pointerdown에서 이미 처리했으므로 키보드(Enter/Space)로 누른 경우만 처리한다
       chk.addEventListener('click', e => {
         e.preventDefault(); e.stopPropagation();
-        this.toggleCaptureSelect(chk, nameEl, textEl, item);
+        if (e.detail !== 0) return;
+        this.tagMessages();
+        this.setItemSelected(item, !this.captureSelections.has(this.getMessageId(item)));
+        this.updateCaptureBar();
+        this.refreshCheckboxNumbers();
       });
     }
 
     // 탭 전환 시 CCFOLIA가 같은 위치의 DOM 요소를 재활용해 내용만 바꿔치기하는 경우가 있어서,
     // "이미 체크박스가 있으니 끝"이 아니라 매번 지금 메시지 기준으로 체크 표시를 다시 맞춘다.
     // 이렇게 안 하면 재활용된 요소에 이전(다른 탭) 메시지의 체크 상태가 그대로 남는다.
-    const name = (nameEl.childNodes[0]?.textContent || '').trim();
-    const timeText = nameEl.querySelector('span')?.textContent.trim() || '';
-    const text = getMessageText(textEl);
-    const id = this.messageSyntheticId(name, timeText, text);
+    const id = this.getMessageId(item);
     chk.dataset.capId = id;
     chk.classList.toggle('checked', this.captureSelections.has(id));
   }
@@ -139,6 +146,7 @@ class CaptureSelection {
   scanChatLogForCheckboxes() {
     const log = findChatLog();
     if (!log) return;
+    this.tagMessages();
     log.querySelectorAll('[class*="MuiListItem-root"]').forEach(item => this.injectCaptureCheckbox(item));
     this.refreshCheckboxNumbers();
   }
@@ -184,37 +192,164 @@ class CaptureSelection {
     this.chatLogObserver.observe(log, { childList: true, subtree: true, characterData: true });
   }
 
-  messageSyntheticId(name, timeText, text) {
-    return `${name}__${timeText}__${text}`;
+  // inject.js가 화면의 각 메시지에 고유 ID와 작성 시각을 표시하게 한다 (이벤트는 동기로 처리된다)
+  tagMessages() {
+    window.dispatchEvent(new Event('__ccfolia_tag_messages'));
   }
 
-  toggleCaptureSelect(chk, nameEl, textEl, item) {
-    const name = (nameEl.childNodes[0]?.textContent || '').trim();
-    const timeText = nameEl.querySelector('span')?.textContent.trim() || '';
-    const text = getMessageText(textEl);
-    const id = this.messageSyntheticId(name, timeText, text);
+  readMessage(item) {
+    const nameEl = item.querySelector('h6[class*="MuiListItemText-primary"]');
+    const textEl = item.querySelector('p[class*="MuiListItemText-secondary"]');
+    return {
+      nameEl,
+      name: (nameEl.childNodes[0]?.textContent || '').trim(),
+      timeText: nameEl.querySelector('span')?.textContent.trim() || '',
+      text: getMessageText(textEl),
+    };
+  }
 
-    if (this.captureSelections.has(id)) {
-      this.captureSelections.delete(id);
-      chk.classList.remove('checked');
-    } else {
-      const posOrder = this.extractMessageOrder(item);
-      const timeOrder = this.getMessageTime(item, timeText);
-      // 대화에 실제로 표시되는 프로필(아바타) 이미지를 그대로 사용 — 빈 아바타(blank.gif)는 제외
-      const avatarImg = item.querySelector('img[class*="MuiAvatar-img"]');
-      const faceImg = (avatarImg && avatarImg.src && !/\/blank\.gif$/.test(avatarImg.src)) ? avatarImg.src : null;
-      this.captureSelections.set(id, {
-        name,
-        color: nameEl.style.color || null,
-        segments: this.parseMessageSegments(text),
-        posOrder: posOrder !== null ? posOrder : 1e9 + (this.captureOrderFallback++),
-        timeOrder,
-        clickOrder: this.captureClickSeq++,
-        faceImg,
-      });
-      chk.classList.add('checked');
+  // 고유 ID를 못 읽었을 때만 이름+시각+내용을 합쳐 쓴다 — 오래된 메시지는 날짜만 표시돼서
+  // 같은 사람이 같은 날 같은 말("ㅋㅋ" 등)을 여러 번 하면 서로 구분되지 않기 때문.
+  getMessageId(item) {
+    if (item.dataset.ccfMsgId) return item.dataset.ccfMsgId;
+    const m = this.readMessage(item);
+    return `${m.name}__${m.timeText}__${m.text}`;
+  }
+
+  buildSelection(item) {
+    const { nameEl, name, timeText, text } = this.readMessage(item);
+    const posOrder = this.extractMessageOrder(item);
+    // 대화에 실제로 표시되는 프로필(아바타) 이미지를 그대로 사용 — 빈 아바타(blank.gif)는 제외
+    const avatarImg = item.querySelector('img[class*="MuiAvatar-img"]');
+    const faceImg = (avatarImg && avatarImg.src && !/\/blank\.gif$/.test(avatarImg.src)) ? avatarImg.src : null;
+    return {
+      name,
+      color: nameEl.style.color || null,
+      segments: this.parseMessageSegments(text),
+      posOrder: posOrder !== null ? posOrder : 1e9 + (this.captureOrderFallback++),
+      timeOrder: this.getMessageTime(item, timeText),
+      clickOrder: this.captureClickSeq++,
+      faceImg,
+    };
+  }
+
+  setItemSelected(item, selected) {
+    const id = this.getMessageId(item);
+    if (selected && !this.captureSelections.has(id)) this.captureSelections.set(id, this.buildSelection(item));
+    if (!selected) this.captureSelections.delete(id);
+    item.querySelector('.ccf-capchk')?.classList.toggle('checked', selected);
+  }
+
+  // ── 드래그 선택 ───────────────────────────────────────────────
+  // 체크박스를 누른 채 끌면 시작 대사부터 지금 대사까지를 시작 대사와 같은 상태로 맞춘다
+  // (빈 체크박스에서 시작하면 선택, 체크된 곳에서 시작하면 해제). 끌었다가 되돌아오면
+  // 범위에서 빠진 대사는 원래 상태로 돌아간다. 끌지 않고 떼면 하나만 바뀌므로 클릭과 같다.
+  startDragSelect(item, e) {
+    this.endDragSelect();
+    const log = findChatLog();
+    if (!log) return;
+    this.tagMessages();
+    // 스크롤하면 위쪽 메시지가 더 불려와 순번(data-index)이 밀릴 수 있으므로 작성 시각을 우선 쓴다
+    const useTime = !!item.dataset.ccfMsgTime;
+    const keyOf = el => useTime ? (Number(el.dataset.ccfMsgTime) || null) : this.extractMessageOrder(el);
+    const anchor = keyOf(item);
+    const selected = !this.captureSelections.has(this.getMessageId(item));
+    if (anchor === null) { // 순서를 알 수 없으면 하나만 바꾼다
+      this.setItemSelected(item, selected);
+      this.updateCaptureBar();
+      this.refreshCheckboxNumbers();
+      return;
     }
+    const abort = new AbortController();
+    const opt = { signal: abort.signal };
+    // touched: 이번 드래그가 건드린 메시지 id -> { key, before(원래 선택 데이터 또는 undefined) }
+    this.drag = { log, keyOf, anchor, selected, touched: new Map(), y: e.clientY, abort, frame: 0 };
+    log.classList.add('ccf-cap-dragging');
+    document.addEventListener('pointermove', ev => {
+      if (!(ev.buttons & 1)) { this.endDragSelect(); return; } // 창 밖에서 버튼을 뗀 경우
+      this.drag.y = ev.clientY;
+      this.updateDragSelect();
+    }, opt);
+    document.addEventListener('pointerup', () => this.endDragSelect(), opt);
+    document.addEventListener('pointercancel', () => this.endDragSelect(), opt);
+    window.addEventListener('blur', () => this.endDragSelect(), opt);
+    this.applyDragRange(anchor);
+    const tick = () => {
+      if (!this.drag) return;
+      this.autoScrollDrag();
+      this.drag.frame = requestAnimationFrame(tick);
+    };
+    this.drag.frame = requestAnimationFrame(tick);
+  }
+
+  // 채팅창 위/아래 끝에 가까이 대고 있으면 그쪽으로 스크롤하며 계속 선택한다
+  autoScrollDrag() {
+    const { log, y } = this.drag;
+    const r = log.getBoundingClientRect();
+    const EDGE = 36, MAX = 14;
+    const over = y < r.top + EDGE ? y - (r.top + EDGE) : y > r.bottom - EDGE ? y - (r.bottom - EDGE) : 0;
+    if (!over) return;
+    const before = log.scrollTop;
+    log.scrollTop += Math.max(-MAX, Math.min(MAX, Math.sign(over) * Math.ceil(Math.abs(over) / 4)));
+    if (log.scrollTop !== before) this.updateDragSelect();
+  }
+
+  // 지금 마우스 높이에 있는 메시지까지 범위를 맞춘다
+  updateDragSelect() {
+    const { log, keyOf, y } = this.drag;
+    const lr = log.getBoundingClientRect();
+    const cy = Math.max(lr.top + 1, Math.min(lr.bottom - 1, y));
+    this.scanChatLogForCheckboxes(); // 스크롤로 새로 나타난 메시지에도 ID/시각/체크박스를 붙인다
+    let nearest = null, dist = Infinity;
+    log.querySelectorAll('.ccf-capchk').forEach(chk => {
+      const r = chk.parentElement.getBoundingClientRect();
+      const d = cy < r.top ? r.top - cy : cy > r.bottom ? cy - r.bottom : 0;
+      if (d < dist && keyOf(chk.parentElement) !== null) { dist = d; nearest = chk.parentElement; }
+    });
+    if (nearest) this.applyDragRange(keyOf(nearest));
+  }
+
+  applyDragRange(current) {
+    const { log, keyOf, anchor, selected, touched } = this.drag;
+    const from = Math.min(anchor, current), to = Math.max(anchor, current);
+    // 범위에서 빠진 메시지는 원래대로 — 스크롤로 화면에서 사라진 것도 id로 되돌린다
+    for (const [id, t] of touched) {
+      if (t.key >= from && t.key <= to) continue;
+      if (t.before) this.captureSelections.set(id, t.before);
+      else this.captureSelections.delete(id);
+      touched.delete(id);
+    }
+    log.querySelectorAll('.ccf-capchk').forEach(chk => {
+      const item = chk.parentElement;
+      const key = keyOf(item);
+      const id = this.getMessageId(item);
+      if (key !== null && key >= from && key <= to && !touched.has(id)) {
+        touched.set(id, { key, before: this.captureSelections.get(id) });
+        this.setItemSelected(item, selected);
+      }
+      chk.classList.toggle('checked', this.captureSelections.has(id));
+    });
     this.updateCaptureBar();
+    this.refreshCheckboxNumbers();
+  }
+
+  endDragSelect() {
+    const drag = this.drag;
+    if (!drag) return;
+    this.drag = null;
+    cancelAnimationFrame(drag.frame);
+    drag.abort.abort();
+    drag.log.classList.remove('ccf-cap-dragging');
+    // 아래에서 위로 끌었어도 클릭순에서는 대화 순서대로 번호가 붙도록, 이번에 추가된 것만 다시 매긴다
+    const added = [...drag.touched]
+      .filter(([id, t]) => drag.selected && !t.before && this.captureSelections.has(id))
+      .sort((a, b) => a[1].key - b[1].key);
+    for (const [id] of added) {
+      const sel = this.captureSelections.get(id);
+      this.captureSelections.delete(id);
+      sel.clickOrder = this.captureClickSeq++;
+      this.captureSelections.set(id, sel);
+    }
     this.refreshCheckboxNumbers();
   }
 
@@ -232,6 +367,7 @@ class CaptureSelection {
       this.scanChatLogForCheckboxes();
       this.startChatCaptureObserver();
       this.showCaptureBar();
+      this.showCapToast('체크박스를 누른 채 위아래로 끌면 한 번에 선택됩니다');
     } else {
       if (btn) btn.style.color = '';
       this.stopCaptureMode();
@@ -239,6 +375,7 @@ class CaptureSelection {
   }
 
   stopCaptureMode() {
+    this.endDragSelect();
     if (this.chatLogObserver) { this.chatLogObserver.disconnect(); this.chatLogObserver = null; }
     document.querySelectorAll('.ccf-capchk').forEach(el => el.remove());
     this.captureSelections.clear();

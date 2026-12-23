@@ -159,6 +159,8 @@ class FloatingPanel {
         border:2px solid rgba(255,255,255,0.4);border-radius:5px;cursor:pointer;
         background:rgba(18,18,18,0.85);padding:0;
       }
+      .ccf-capchk { touch-action:none; }
+      .ccf-cap-dragging, .ccf-cap-dragging * { user-select:none !important; }
       .ccf-capchk.checked { background:var(--accent);border-color:var(--accent); }
       /* CSS content:url()만으로 표시 — JS로 DOM(textContent/innerHTML)을 건드리면
          채팅 로그 감시용 MutationObserver가 재트리거돼 무한 루프에 빠지므로(과거에 겪음),

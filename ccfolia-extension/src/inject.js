@@ -68,7 +68,7 @@
     });
   });
 
-  // 채팅 로그의 각 메시지에 실제 작성 시각(ms)을 표시 — 화면에는 "오늘 16:11"이나 "2026/07/23"처럼
+  // 채팅 로그의 각 메시지에 고유 ID와 실제 작성 시각(ms)을 표시 — 화면에는 "오늘 16:11"이나 "2026/07/23"처럼
   // 잘린 시각만 나와서 정확한 시간순 정렬에 쓸 수 없다. (수정한 대사도 처음 쓴 시각 기준)
   function toMillis(t) {
     if (typeof t === 'number') return t;
@@ -80,8 +80,10 @@
     let messages = null;
     try { messages = findStore()?.getState()?.entities?.roomMessages?.entities; } catch {}
     document.querySelectorAll('ul[role="log"] [class*="MuiListItem-root"]').forEach(item => {
-      let time = null;
-      try { time = toMillis(messages?.[findRowId(item, 'messageId')]?.createdAt); } catch {}
+      let id = null, time = null;
+      try { id = findRowId(item, 'messageId'); time = toMillis(messages?.[id]?.createdAt); } catch {}
+      if (id) item.dataset.ccfMsgId = id;
+      else delete item.dataset.ccfMsgId;
       if (time !== null) item.dataset.ccfMsgTime = String(time);
       else delete item.dataset.ccfMsgTime; // 재활용된 요소에 이전 메시지의 시각이 남지 않게
     });
