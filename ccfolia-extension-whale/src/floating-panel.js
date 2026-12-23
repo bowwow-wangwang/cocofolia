@@ -100,6 +100,7 @@ class FloatingPanel {
       .ccff-unfoldered-lbl { font-size:10px;color:var(--text3);padding:3px 4px 1px; }
       #ccf-float-toast { position:absolute;bottom:6px;left:50%;transform:translateX(-50%) translateY(6px);background:var(--surface2);border:1px solid rgba(var(--text-rgb),0.14);border-radius:5px;padding:4px 10px;font-size:10px;opacity:0;transition:all .2s;pointer-events:none;white-space:nowrap;display:flex;align-items:center;gap:4px; }
       #ccf-float-toast.show { opacity:1;transform:translateX(-50%) translateY(0); }
+      #ccf-float-toast.on-page { position:fixed;bottom:32px;z-index:1000004;max-width:90vw;padding:8px 16px;font-size:13px;font-family:'Segoe UI','Noto Sans KR',sans-serif;color:var(--text); }
       #ccf-float-toast.success { border-color:var(--accent);color:var(--accent); }
       #ccf-float-toast.error { border-color:#ff6b5b;color:#ff6b5b; }
       #ccf-float.external-mode, #ccf-float.user-closed { display:none !important; }
@@ -642,11 +643,14 @@ class FloatingPanel {
   showToast(msg, type = '') {
     const t = document.getElementById('ccf-float-toast');
     if (!t) return;
+    // 외부 창을 쓰거나 창을 닫아 둬서 플로팅 창이 안 보이면 페이지에 직접 띄운다
+    const onPage = !isVisible(this.$float);
+    (onPage ? document.body : this.$float).appendChild(t);
     const icon = type === 'success' ? ICONS.check : type === 'error' ? ICONS.close : '';
     t.innerHTML = icon ? `${icon}${esc(msg)}` : esc(msg);
-    t.className = `show ${type}`;
+    t.className = `show ${type}${onPage ? ' on-page' : ''}`;
     clearTimeout(this.floatToastTimer);
-    this.floatToastTimer = setTimeout(() => { t.className = ''; }, 2000);
+    this.floatToastTimer = setTimeout(() => { t.classList.remove('show'); }, 2000);
   }
 
   renderFloat() {
