@@ -45,10 +45,11 @@ class GifExporter {
     const wrap = document.getElementById('ccf-cap-canvas-wrap');
     if (!wrap) return;
     wrap.querySelectorAll('.ccf-cap-gif-overlay').forEach(o => o.remove());
+    const seq = this.overlaySeq = (this.overlaySeq || 0) + 1;
     if (!canvas.clientWidth) return;
     const isGifFlags = await Promise.all(laidOut.map(block => this.checkGifMagic(block.it.faceImg)));
     // 확인하는 사이 모달이 닫히거나 다시 그려졌을 수 있으니 다시 확인
-    if (!document.getElementById('ccf-cap-canvas-wrap')) return;
+    if (seq !== this.overlaySeq || !document.getElementById('ccf-cap-canvas-wrap')) return;
     // canvas.width는 이제 선명도를 위해 CAP_WIDTH*CAP_SCALE(내부 해상도)라서, 여기서는
     // 오버레이를 논리 좌표(CAP_WIDTH 기준)에 맞춰 배치해야 하므로 CAP_WIDTH로 나눈다.
     const cssScale = canvas.clientWidth / this.CAP_WIDTH;

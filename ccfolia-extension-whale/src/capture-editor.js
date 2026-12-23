@@ -14,6 +14,15 @@ const CAP_SCALE = 3;
 // 주사위 결과 — 대사(13px)보다 작게, 기울임 지문과 구분되도록 바로 세워서 그린다
 const CAP_DICE_FONT = '11px "Segoe UI","Noto Sans KR",sans-serif';
 
+function getCaptureLineFont(type) {
+  if (type === 'dice') return CAP_DICE_FONT;
+  if (type === 'action') return 'italic 12px "Segoe UI","Noto Sans KR",sans-serif';
+  return '13px "Segoe UI","Noto Sans KR",sans-serif';
+}
+const CAP_NAME_FONT = 'bold 14px "Segoe UI","Noto Sans KR",sans-serif';
+// 가림 박스 색 — 검은 배경과 흰 배경 어느 쪽에서도 보이는 불투명 회색
+const CAP_MASK_COLOR = '#6b6b6b';
+
 class CaptureEditor {
   constructor(hooks) {
     this.hooks = hooks; // { captureSelection, bgCropEditor, gifExporter }
@@ -25,6 +34,12 @@ class CaptureEditor {
     this.capRoomTitle = '';
     this.capShowRoomTitle = true;
     this.capEditorToastTimer = null;
+    this.maskMode = false; // 가리기 모드 — 켜져 있으면 미리보기에서 누른 곳을 가린다
+    this.maskTargets = []; // 지금 미리보기에서 누를 수 있는 영역들 (논리 좌표)
+    this.maskLines = []; // 드래그로 가릴 수 있는 대사 줄들 (위에서 아래 순서)
+    this.maskDrag = null;
+    this.drawSeq = 0;
+    this.drawing = null; // 진행 중인 미리보기 그리기 (저장/복사가 끝까지 기다린다)
     this.bgPalette = []; // 즐겨찾기 배경색 (최대 5개, 방 무관하게 전역으로 저장)
     chrome.storage.local.get({ capture_bg_palette: [] }, d => { this.bgPalette = d.capture_bg_palette; });
   }
@@ -69,6 +84,14 @@ class CaptureEditor {
                 <button id="ccf-cap-roomtitle-on" class="active">표시</button>
                 <button id="ccf-cap-roomtitle-off">숨김</button>
               </div>
+            </div>
+            <div class="ccf-cap-field">
+              <label>가리기</label>
+              <div class="ccf-cap-textbtns">
+                <button id="ccf-cap-mask-toggle">가리기 시작</button>
+                <button id="ccf-cap-mask-clear">모두 해제</button>
+              </div>
+              <span id="ccf-cap-mask-hint" hidden>미리보기에서 프로필, 이름, 단어를 누르면 가려지고 다시 누르면 풀립니다. 대사를 누른 채 끌면 끈 곳까지 이어서 가려집니다. 프로필과 이름은 그 캐릭터의 모든 대사에 적용됩니다.</span>
             </div>
             <div class="ccf-cap-actions">
               <button id="ccf-cap-save" class="primary">저장</button>
@@ -132,6 +155,20 @@ class CaptureEditor {
       el.querySelector('#ccf-cap-roomtitle-on').classList.remove('active');
       this.drawCaptureCanvas();
     });
+    el.querySelector('#ccf-cap-mask-toggle').addEventListener('click', () => this.setMaskMode(!this.maskMode));
+    el.querySelector('#ccf-cap-mask-clear').addEventListener('click', () => {
+      this.hooks.captureSelection.clearMasks();
+      this.drawCaptureCanvas();
+    });
+    const canvas = el.querySelector('#ccf-cap-canvas');
+    canvas.addEventListener('pointerdown', e => this.startMaskDrag(e));
+    canvas.addEventListener('pointermove', e => {
+      if (this.maskDrag) this.moveMaskDrag(e);
+      else this.showMaskHover(this.findMaskTarget(this.toCanvasPoint(e)));
+    });
+    canvas.addEventListener('pointerup', e => this.endMaskDrag(e));
+    canvas.addEventListener('pointercancel', () => this.cancelMaskDrag());
+    canvas.addEventListener('pointerleave', () => { if (!this.maskDrag) this.showMaskHover(null); });
     el.querySelector('#ccf-cap-close').addEventListener('click', () => {
       el.classList.remove('show');
       el.querySelectorAll('.ccf-cap-gif-overlay').forEach(o => o.remove());
@@ -145,7 +182,240 @@ class CaptureEditor {
     this.ensureCaptureEditor();
     this.capRoomTitle = getRoomTitle();
     document.getElementById('ccf-capeditor').classList.add('show');
+    this.setMaskMode(false);
+  }
+
+  // ── 가리기 ────────────────────────────────────────────────────
+  // 흐림 처리는 원래 글자를 알아볼 수 있는 경우가 있어, 가린 내용은 아예 그리지 않고 박스만 그린다.
+  setMaskMode(on) {
+    this.maskMode = on;
+    const btn = document.getElementById('ccf-cap-mask-toggle');
+    btn.textContent = on ? '가리기 끝내기' : '가리기 시작';
+    btn.classList.toggle('active', on);
+    document.getElementById('ccf-cap-mask-hint').hidden = !on;
+    // 긴 캡처는 화면에 맞춰 작게 보이므로, 가리는 동안은 누르기 쉽게 원래 크기로 키우고 스크롤한다
+    document.getElementById('ccf-cap-canvas-wrap').classList.toggle('masking', on);
+    this.cancelMaskDrag();
     this.drawCaptureCanvas();
+  }
+
+  // 줄 안에서 가려진 구간 [시작, 끝)들. 겹치거나 맞닿은 구간은 하나로 합쳐 박스가 끊기지 않게 한다.
+  getMaskedSpans(it, line) {
+    const spans = it.maskRanges
+      .filter(r => r.seg === line.seg)
+      .map(r => [Math.max(r.start - line.start, 0), Math.min(r.end - line.start, line.text.length)])
+      .filter(([a, b]) => a < b)
+      .sort((p, q) => p[0] - q[0]);
+    const merged = [];
+    spans.forEach(([a, b]) => {
+      const last = merged[merged.length - 1];
+      if (last && a <= last[1]) last[1] = Math.max(last[1], b);
+      else merged.push([a, b]);
+    });
+    return merged;
+  }
+
+  // 두 줄이 같은 드래그로 가려졌으면 줄 사이 틈도 메운다
+  isMaskJoined(it, line, next) {
+    if (!next) return false;
+    const groups = l => it.maskRanges
+      .filter(r => r.seg === l.seg && r.start < l.start + l.text.length && r.end > l.start).map(r => r.group);
+    const nextGroups = groups(next);
+    return groups(line).some(g => nextGroups.includes(g));
+  }
+
+  computeMaskTargets(ctx, laidOut) {
+    const { maskedAvatars, maskedNames } = this.hooks.captureSelection;
+    const textX = CAP_PADDING + CAP_AVATAR + 10;
+    const targets = [];
+    this.maskLines = [];
+    let y = CAP_PADDING;
+    laidOut.forEach(({ it, lines, height }) => {
+      targets.push({ x: CAP_PADDING, y, w: CAP_AVATAR, h: CAP_AVATAR, round: true, set: maskedAvatars, key: it.speaker });
+      ctx.font = CAP_NAME_FONT;
+      targets.push({ x: textX, y: y - 2, w: ctx.measureText(it.name).width, h: 18, set: maskedNames, key: it.speaker });
+      lines.forEach((line, i) => {
+        ctx.font = getCaptureLineFont(line.type);
+        // 글자 경계마다의 x 위치. 이모지처럼 여러 코드로 된 글자가 반으로 잘리지 않게 글자 단위로 나눈다.
+        const stops = [...new Intl.Segmenter('ko', { granularity: 'grapheme' }).segment(line.text)].map(g => g.index);
+        stops.push(line.text.length);
+        const xs = stops.map(s => textX + ctx.measureText(line.text.slice(0, s)).width);
+        this.maskLines.push({ it, line, y: y + 20 + i * 19, stops, xs });
+      });
+      y += height;
+    });
+    return targets;
+  }
+
+  toCanvasPoint(e) {
+    const r = document.getElementById('ccf-cap-canvas').getBoundingClientRect();
+    const scale = CAP_WIDTH / r.width;
+    return { x: (e.clientX - r.left) * scale, y: (e.clientY - r.top) * scale };
+  }
+
+  // 누른 곳에 있는 것: 프로필/이름이면 { set, key }, 대사면 단어 또는 이미 가려진 범위 { text }
+  findMaskTarget({ x, y }) {
+    if (!this.maskMode) return null;
+    const target = this.maskTargets.find(t => x >= t.x - 1 && x <= t.x + t.w + 1 && y >= t.y && y <= t.y + t.h);
+    if (target) return { ...target, boxes: [target] };
+    const index = this.maskLines.findIndex(l => y >= l.y && y < l.y + 19);
+    if (index < 0) return null;
+    const { it, line } = this.maskLines[index];
+    const pos = this.getMaskPosition({ x, y });
+    if (pos.from === pos.to) return null; // 글자가 없는 여백
+    const at = line.start + pos.from;
+    const masked = it.maskRanges.filter(r => r.seg === line.seg && r.start <= at && r.end > at).map(r => r.group);
+    if (masked.length) {
+      const parts = this.maskLines.flatMap(l => l.it.maskRanges
+        .filter(r => masked.includes(r.group) && r.seg === l.line.seg)
+        .map(r => ({ row: l, from: Math.max(r.start - l.line.start, 0), to: Math.min(r.end - l.line.start, l.line.text.length) })))
+        .filter(p => p.from < p.to);
+      return { groups: masked, boxes: this.getPartBoxes(parts) };
+    }
+    // 긴 단어는 줄바꿈으로 나뉘어도 양쪽 줄이 함께 가려진다
+    const word = [...it.segments[line.seg].text.matchAll(/\S+/g)].find(m => m.index <= at && m.index + m[0].length > at);
+    if (!word) return null;
+    const range = { seg: line.seg, start: word.index, end: word.index + word[0].length };
+    const parts = this.maskLines
+      .filter(l => l.it === it && l.line.seg === range.seg)
+      .map(l => ({ row: l, from: Math.max(range.start - l.line.start, 0), to: Math.min(range.end - l.line.start, l.line.text.length) }))
+      .filter(p => p.from < p.to);
+    return { parts, boxes: this.getPartBoxes(parts) };
+  }
+
+  // 좌표에서 가장 가까운 줄과 그 아래 글자. 글 앞뒤 여백이면 from === to 인 경계 위치를 준다.
+  getMaskPosition({ x, y }) {
+    let row = this.maskLines.findIndex(l => y < l.y + 19);
+    if (row < 0) row = this.maskLines.length - 1;
+    const { stops, xs, y: top } = this.maskLines[row];
+    const end = stops[stops.length - 1];
+    if (y >= top + 19) return { row, from: end, to: end };
+    // 이름이나 메시지 사이 여백에 있으면 그 줄의 맨 앞으로 본다
+    if (y < top || x < xs[0]) return { row, from: 0, to: 0 };
+    const i = xs.findIndex((left, k) => k < xs.length - 1 && x < xs[k + 1]);
+    if (i < 0) return { row, from: end, to: end };
+    return { row, from: stops[i], to: stops[i + 1] };
+  }
+
+  // 두 위치 사이의 모든 글자를 줄별 조각으로
+  getDragParts(a, b) {
+    const [first, last] = a.row <= b.row ? [a, b] : [b, a];
+    const parts = [];
+    for (let i = first.row; i <= last.row; i++) {
+      const row = this.maskLines[i];
+      const same = first.row === last.row;
+      const from = same ? Math.min(a.from, b.from) : i === first.row ? first.from : 0;
+      const to = same ? Math.max(a.to, b.to) : i === last.row ? last.to : row.line.text.length;
+      if (from < to) parts.push({ row, from, to });
+    }
+    return parts;
+  }
+
+  getPartBoxes(parts) {
+    return parts.map(({ row, from, to }) => {
+      const x = row.xs[row.stops.findIndex(s => s >= from)];
+      return { x, y: row.y, w: row.xs[row.stops.findIndex(s => s >= to)] - x, h: 19 };
+    });
+  }
+
+  addTextMask(parts) {
+    const group = Symbol('mask');
+    parts.forEach(({ row: { it, line }, from, to }) => {
+      it.maskRanges.push({ seg: line.seg, start: line.start + from, end: line.start + to, group });
+    });
+  }
+
+  startMaskDrag(e) {
+    if (!this.maskMode || e.button !== 0 || this.maskDrag) return;
+    e.preventDefault();
+    const point = this.toCanvasPoint(e);
+    const onText = this.maskLines.some(l => point.y >= l.y && point.y < l.y + 19) && point.x >= CAP_PADDING + CAP_AVATAR;
+    this.maskDrag = {
+      target: this.findMaskTarget(point),
+      anchor: onText ? this.getMaskPosition(point) : null, // 프로필/이름에서 시작하면 드래그로 가리지 않는다
+      startX: e.clientX, startY: e.clientY, last: e, moved: false, parts: [],
+    };
+    e.currentTarget.setPointerCapture(e.pointerId);
+  }
+
+  moveMaskDrag(e) {
+    const d = this.maskDrag;
+    d.last = e;
+    if (!d.moved) {
+      if (Math.hypot(e.clientX - d.startX, e.clientY - d.startY) < 5) return;
+      d.moved = true;
+      if (d.anchor) this.autoScrollMaskDrag();
+    }
+    this.updateMaskDrag();
+  }
+
+  updateMaskDrag() {
+    const d = this.maskDrag;
+    if (!d.anchor) return;
+    d.parts = this.getDragParts(d.anchor, this.getMaskPosition(this.toCanvasPoint(d.last)));
+    this.showMaskHover({ boxes: this.getPartBoxes(d.parts), dragging: true });
+  }
+
+  // 긴 캡처에서 위아래 끝까지 끌면 미리보기를 함께 스크롤한다
+  autoScrollMaskDrag() {
+    const d = this.maskDrag;
+    const wrap = document.getElementById('ccf-cap-canvas-wrap');
+    const step = () => {
+      if (this.maskDrag !== d) return;
+      const r = wrap.getBoundingClientRect();
+      const before = wrap.scrollTop;
+      if (d.last.clientY < r.top + 24) wrap.scrollTop -= 8;
+      else if (d.last.clientY > r.bottom - 24) wrap.scrollTop += 8;
+      if (wrap.scrollTop !== before) this.updateMaskDrag();
+      requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+  }
+
+  endMaskDrag(e) {
+    const d = this.maskDrag;
+    if (!d) return;
+    if (d.moved) {
+      d.last = e;
+      this.updateMaskDrag();
+      if (d.parts.length) this.addTextMask(d.parts);
+    } else if (d.target) {
+      const { set, key, groups, parts } = d.target;
+      if (set) { if (!set.delete(key)) set.add(key); }
+      else if (groups) {
+        this.maskLines.forEach(({ it }) => {
+          for (let i = it.maskRanges.length - 1; i >= 0; i--) {
+            if (groups.includes(it.maskRanges[i].group)) it.maskRanges.splice(i, 1);
+          }
+        });
+      } else this.addTextMask(parts);
+    }
+    this.cancelMaskDrag();
+    this.drawCaptureCanvas();
+  }
+
+  cancelMaskDrag() {
+    this.maskDrag = null;
+    this.showMaskHover(null);
+  }
+
+  showMaskHover(t) {
+    const canvas = document.getElementById('ccf-cap-canvas');
+    const wrap = document.getElementById('ccf-cap-canvas-wrap');
+    wrap.querySelectorAll('.ccf-cap-mask-hover').forEach(h => h.remove());
+    canvas.style.cursor = t ? 'pointer' : '';
+    if (!t) return;
+    const s = canvas.offsetWidth / CAP_WIDTH;
+    t.boxes.forEach(b => {
+      const hover = document.createElement('div');
+      hover.className = 'ccf-cap-mask-hover' + (t.dragging ? ' dragging' : '');
+      hover.style.left = `${canvas.offsetLeft + b.x * s}px`;
+      hover.style.top = `${canvas.offsetTop + b.y * s}px`;
+      hover.style.width = `${b.w * s}px`;
+      hover.style.height = `${b.h * s}px`;
+      if (b.round) hover.style.borderRadius = '50%';
+      wrap.appendChild(hover);
+    });
   }
 
   // 배경색 적용 지점을 하나로 모아서, 색 피커/헥스 입력창/즐겨찾기 팔레트
@@ -286,7 +556,7 @@ class CaptureEditor {
         return a.timeOrder - b.timeOrder;
       }
       return a.posOrder - b.posOrder;
-    });
+    }).map(it => captureSelection.maskedAvatars.has(it.speaker) ? { ...it, faceImg: null } : it); // 가린 프로필은 이미지를 아예 쓰지 않는다(GIF 포함)
   }
 
   // 텍스트 줄바꿈 계산 — 정적 미리보기/GIF 프레임 합성 둘 다 재사용(ctx는 측정에만 쓰임)
@@ -296,9 +566,17 @@ class CaptureEditor {
     return items.map(it => {
       ctx.font = '13px "Segoe UI","Noto Sans KR",sans-serif';
       const lines = [];
-      it.segments.forEach(seg => {
+      it.segments.forEach((seg, segIndex) => {
         ctx.font = seg.type === 'dice' ? CAP_DICE_FONT : '13px "Segoe UI","Noto Sans KR",sans-serif';
-        this.wrapCanvasText(ctx, seg.text, textMaxWidth).forEach(l => lines.push({ type: seg.type, text: l }));
+        // start: 이 줄이 세그먼트 글의 몇 번째 글자부터인지 (가린 단어의 위치를 찾는 데 쓴다)
+        let start = 0;
+        seg.text.split('\n').forEach(raw => {
+          this.wrapCanvasText(ctx, raw, textMaxWidth).forEach(l => {
+            lines.push({ type: seg.type, text: l, seg: segIndex, start });
+            start += l.length;
+          });
+          start += 1; // 줄바꿈 문자
+        });
       });
       const height = Math.max(22 + lines.length * 19 + 16, CAP_AVATAR + 16);
       return { it, lines, height };
@@ -332,7 +610,13 @@ class CaptureEditor {
       const avatarImg = avatarSources[i];
       const cx = CAP_PADDING + CAP_AVATAR / 2, cy = y + CAP_AVATAR / 2;
 
-      if (avatarImg) {
+      const { maskedAvatars, maskedNames } = this.hooks.captureSelection;
+      if (maskedAvatars.has(it.speaker)) {
+        ctx.fillStyle = CAP_MASK_COLOR;
+        ctx.beginPath();
+        ctx.arc(cx, cy, CAP_AVATAR / 2, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (avatarImg) {
         ctx.save();
         ctx.beginPath();
         ctx.arc(cx, cy, CAP_AVATAR / 2, 0, Math.PI * 2);
@@ -348,18 +632,36 @@ class CaptureEditor {
 
       ctx.textBaseline = 'top';
       ctx.globalAlpha = 1;
-      ctx.font = 'bold 14px "Segoe UI","Noto Sans KR",sans-serif';
-      ctx.fillStyle = this.capTextColor;
-      ctx.fillText(it.name, textX, y);
+      ctx.font = CAP_NAME_FONT;
+      if (maskedNames.has(it.speaker)) {
+        ctx.fillStyle = CAP_MASK_COLOR;
+        ctx.fillRect(textX, y - 2, ctx.measureText(it.name).width, 18);
+      } else {
+        ctx.fillStyle = this.capTextColor;
+        ctx.fillText(it.name, textX, y);
+      }
 
       let ly = y + 22;
-      lines.forEach(line => {
-        ctx.font = line.type === 'dice' ? CAP_DICE_FONT
-          : line.type === 'action' ? 'italic 12px "Segoe UI","Noto Sans KR",sans-serif'
-          : '13px "Segoe UI","Noto Sans KR",sans-serif';
+      lines.forEach((line, lineIndex) => {
+        ctx.font = getCaptureLineFont(line.type);
         ctx.globalAlpha = line.type === 'dialogue' ? 1 : 0.6;
         ctx.fillStyle = this.capTextColor;
-        ctx.fillText(line.text, textX, ly);
+        let done = 0;
+        const drawText = to => {
+          if (to > done) ctx.fillText(line.text.slice(done, to), textX + ctx.measureText(line.text.slice(0, done)).width, ly);
+        };
+        this.getMaskedSpans(it, line).forEach(([a, b]) => {
+          drawText(a);
+          const x = ctx.measureText(line.text.slice(0, a)).width;
+          ctx.save();
+          ctx.globalAlpha = 1;
+          ctx.fillStyle = CAP_MASK_COLOR;
+          // 글자 윗부분이 ly보다 조금 위로 나오므로 박스도 2px 올린다 (아랫줄 글자를 덮지 않게)
+          ctx.fillRect(textX + x, ly - 2, ctx.measureText(line.text.slice(0, b)).width - x, this.isMaskJoined(it, line, lines[lineIndex + 1]) ? 19 : 17);
+          ctx.restore();
+          done = b;
+        });
+        drawText(line.text.length);
         ly += 19;
       });
       ctx.globalAlpha = 1;
@@ -380,11 +682,17 @@ class CaptureEditor {
     }
   }
 
-  async drawCaptureCanvas() {
+  drawCaptureCanvas() {
+    this.drawing = this.drawCaptureCanvasNow(++this.drawSeq);
+    return this.drawing;
+  }
+
+  async drawCaptureCanvasNow(seq) {
     const canvas = document.getElementById('ccf-cap-canvas');
     if (!canvas) return;
     const items = this.sortCaptureItems();
     const avatarImgs = await Promise.all(items.map(it => this.loadImageSafe(it.faceImg)));
+    if (seq !== this.drawSeq) return; // 이미지를 불러오는 사이 더 새로운 그리기가 시작됨
     if (!document.getElementById('ccf-cap-canvas')) return; // 모달이 닫혔으면 중단
 
     const ctx = canvas.getContext('2d');
@@ -400,6 +708,7 @@ class CaptureEditor {
     ctx.imageSmoothingQuality = 'high';
 
     this.renderCaptureFrame(ctx, logicalHeight, laidOut, avatarImgs);
+    this.maskTargets = this.computeMaskTargets(ctx, laidOut);
     this.hooks.gifExporter.updateGifOverlays(canvas, laidOut);
   }
 
@@ -448,8 +757,9 @@ class CaptureEditor {
     const saveBtn = document.getElementById('ccf-cap-save');
     if (saveBtn) saveBtn.disabled = true;
     try {
+      await this.drawing; // 방금 누른 가리기가 반영되기 전에 저장되지 않게 한다
       const gifFlags = await Promise.all(
-        [...this.hooks.captureSelection.captureSelections.values()].map(it => this.hooks.gifExporter.checkGifMagic(it.faceImg))
+        this.sortCaptureItems().map(it => this.hooks.gifExporter.checkGifMagic(it.faceImg))
       );
       if (gifFlags.some(Boolean)) {
         this.showCapEditorToast('GIF 만드는 중...');
@@ -497,6 +807,7 @@ class CaptureEditor {
       return;
     }
 
+    await this.drawing; // 방금 누른 가리기가 반영되기 전에 복사되지 않게 한다
     const tryCopy = () => navigator.clipboard.write([
       new ClipboardItem({
         'image/png': new Promise((resolve, reject) => {

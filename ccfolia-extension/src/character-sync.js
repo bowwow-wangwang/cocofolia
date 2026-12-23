@@ -75,7 +75,9 @@ class CharacterSync {
     // (버튼 aria-label 문구가 다른 언어/버전으로 바뀌는 경우 대비)
     if (rawEntries.length === 0) {
       const headers = [...document.querySelectorAll('h6,h5,h4,h3')].filter(
-        h => h.textContent.includes('キャラクター') || h.textContent.includes('캐릭터') || h.textContent.includes('Charact')
+        // 채팅의 발언자 이름도 h6라서, 이름에 "캐릭터"가 들어가면 채팅창을 캐릭터 목록으로 착각한다
+        h => !h.closest('[role="log"]') &&
+          (h.textContent.includes('キャラクター') || h.textContent.includes('캐릭터') || h.textContent.includes('Charact'))
       );
       for (const hdr of headers) {
         // h6가 AppBar(MuiAppBar) 안에 있으면 closest()가 AppBar 자체를 반환하므로
@@ -182,17 +184,18 @@ class CharacterSync {
 
   // ── 화자 전환 ────────────────────────────────────────────────
   // 실제로 전환 항목을 클릭했으면 true, 못 찾았으면 false로 끝나는 Promise를 돌려준다.
-  async switchCharacter(originalName) {
+  // 이름이 같은 캐릭터가 있을 수 있어 고유 ID(ccfId)를 우선하고, 이름은 ID를 못 읽을 때만 쓴다.
+  async switchCharacter(originalName, ccfId) {
     const selectBtn =
       document.querySelector('[aria-label="캐릭터 선택"]') ||
       document.querySelector('[aria-label="キャラクター選択"]') ||
       [...document.querySelectorAll('button')].find(b => b.querySelector('img[src*="ccfolia"]'));
     if (!selectBtn) return false;
-    if (document.querySelector('[class*="MuiPopover-paper"]')) return this.clickInPopover(originalName);
+    if (document.querySelector('[class*="MuiPopover-paper"]')) return this.clickInPopover(originalName, ccfId);
     selectBtn.click();
     for (let attempts = 0; attempts < 15; attempts++) {
       await new Promise(r => setTimeout(r, 100));
-      if (this.clickInPopover(originalName)) return true;
+      if (this.clickInPopover(originalName, ccfId)) return true;
     }
     // 못 찾았으면 우리가 연 선택 창이 화면을 가린 채 남지 않게 닫는다
     document.querySelector('[class*="MuiPopover-paper"]')?.parentElement
@@ -200,9 +203,16 @@ class CharacterSync {
     return false;
   }
 
-  clickInPopover(originalName) {
+  clickInPopover(originalName, ccfId) {
     const popover = document.querySelector('[class*="MuiPopover-paper"]');
     if (!popover) return false;
+    if (ccfId) {
+      window.dispatchEvent(new Event('__ccfolia_tag_speakers'));
+      const tagged = [...popover.querySelectorAll('[data-ccf-char-id]')];
+      const target = tagged.find(btn => btn.dataset.ccfCharId === ccfId);
+      if (target) { target.click(); return true; }
+      if (tagged.length > 0) return false; // ID는 읽히는데 없으면, 이름만 같은 다른 캐릭터를 고르지 않는다
+    }
     for (const el of popover.querySelectorAll('[class*="MuiListItemText-primary"],[class*="ListItemText-primary"]')) {
       if (el.textContent.trim() === originalName) {
         const btn = el.closest('[role="button"]') || el.closest('[class*="MuiListItemButton"]') || el.closest('[class*="MuiButtonBase"]');
@@ -385,7 +395,9 @@ class CharacterSync {
           if (!roomId) return;
           chrome.storage.local.get([KEY.chars(roomId)], r => {
             const chars = r[KEY.chars(roomId)] || [];
-            const c = chars.find(c => (c.originalName || c.name) === data.charName || c.name === data.charName);
+            // 편집창에서는 이름만 알 수 있으므로 동명이인이면 건너뛴다 (창을 닫을 때 고유 ID로 다시 읽는다)
+            const same = chars.filter(c => (c.originalName || c.name) === data.charName);
+            const c = same.length === 1 ? same[0] : null;
             if (c) { c.faces = data.faces; chrome.storage.local.set({ [KEY.chars(roomId)]: chars }); }
           });
         }, 600);

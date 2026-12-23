@@ -48,6 +48,9 @@ class CaptureSelection {
     this.captureOrderMode = 'time'; // 'time' | 'click' — 캡처 미리보기에서의 메시지 정렬 기준
     this.$capBar = null;
     this.capToastTimer = null;
+    // 가리기 — 프로필/이름은 캐릭터(speaker) 단위로(모든 대사에 적용), 대사는 각 선택 항목의 maskRanges에 둔다
+    this.maskedAvatars = new Set();
+    this.maskedNames = new Set();
     this.drag = null; // 드래그 선택 중일 때의 상태 (startDragSelect 참고)
   }
 
@@ -253,6 +256,7 @@ class CaptureSelection {
     const faceImg = (avatarImg && avatarImg.src && !/\/blank\.gif$/.test(avatarImg.src)) ? avatarImg.src : null;
     return {
       name,
+      speaker: item.dataset.ccfMsgSpeaker || name, // 이름이 같은 다른 캐릭터와 구분하는 값
       color: nameEl.style.color || null,
       // 비밀 주사위도 화면에 보이는 그대로 담는다 (굴린 사람은 결과, 다른 참가자는 "Secret dice")
       segments: this.buildSegments(textEl),
@@ -260,6 +264,7 @@ class CaptureSelection {
       timeOrder: this.getMessageTime(item, timeText),
       clickOrder: this.captureClickSeq++,
       faceImg,
+      maskRanges: [], // 가린 글자 범위 { seg, start, end, group } — 한 번에 가린 범위끼리 group이 같다
     };
   }
 
@@ -406,12 +411,19 @@ class CaptureSelection {
 
   stopCaptureMode() {
     this.endDragSelect();
+    this.clearMasks();
     if (this.chatLogObserver) { this.chatLogObserver.disconnect(); this.chatLogObserver = null; }
     document.querySelectorAll('.ccf-capchk').forEach(el => el.remove());
     this.captureSelections.clear();
     this.captureOrderMode = 'time'; // 다음 캡처 세션은 항상 기본값(시간순)으로 시작
     this.hideCaptureBar();
     this.broadcastCaptureState();
+  }
+
+  clearMasks() {
+    this.maskedAvatars.clear();
+    this.maskedNames.clear();
+    this.captureSelections.forEach(it => { it.maskRanges.length = 0; });
   }
 
   // 정렬 기준(시간순/클릭순) 변경 — 캡처바 버튼과 매니저 외부창의 SET_CAPTURE_ORDER 메시지

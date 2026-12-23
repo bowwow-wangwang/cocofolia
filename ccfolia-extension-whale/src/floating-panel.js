@@ -265,6 +265,13 @@ class FloatingPanel {
          맞춰 축소된다(메시지가 많아 캔버스가 아주 길어져도 스크롤 없이 전체가 보임).
          실제 저장 파일 해상도는 canvas.width/height 그대로라 영향 없다. */
       #ccf-cap-canvas { width:auto;height:auto;max-width:100%;max-height:75vh;box-shadow:0 4px 20px rgba(0,0,0,0.5);border-radius:6px; }
+      #ccf-cap-canvas-wrap.masking { align-items:flex-start; }
+      #ccf-cap-canvas-wrap.masking #ccf-cap-canvas { width:100%;max-height:none; }
+      #ccf-cap-canvas-wrap.masking #ccf-cap-canvas { user-select:none; }
+      .ccf-cap-mask-hover { position:absolute;pointer-events:none;outline:2px solid var(--accent2);background:rgba(var(--accent-rgb),0.2);z-index:2;border-radius:2px; }
+      .ccf-cap-mask-hover.dragging { outline:none;border-radius:0;background:rgba(var(--accent-rgb),0.55); }
+      #ccf-cap-mask-hint { font-size:10px;color:var(--text2);line-height:1.5; }
+      #ccf-cap-mask-hint[hidden] { display:none; }
       .ccf-cap-gif-overlay { position:absolute;pointer-events:none; }
       #ccf-capeditor-controls {
         width:200px;flex-shrink:0;border-left:1px solid rgba(var(--text-rgb),0.08);padding:12px;
@@ -727,7 +734,7 @@ class FloatingPanel {
       if (roomId) chrome.storage.local.set({ [`room_active_${roomId}`]: c.id });
       this.renderFloat();
       this.renderFloatSubPanel(c);
-      this.hooks.characterSync.switchCharacter(c.originalName || c.name).then(ok => {
+      this.hooks.characterSync.switchCharacter(c.originalName || c.name, c.ccfId).then(ok => {
         if (ok) this.showToast(c.name, 'success');
         else this.showToast(`${c.name} 전환 실패 — 재스캔해 주세요`, 'error');
       });

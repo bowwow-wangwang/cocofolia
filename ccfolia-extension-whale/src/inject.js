@@ -68,6 +68,31 @@
     });
   });
 
+  // 화자 선택 목록의 각 항목에도 고유 ID를 표시 — 이름이 같은 캐릭터를 구분할 수 있는 유일한 값이다
+  window.addEventListener('__ccfolia_tag_speakers', () => {
+    document.querySelectorAll('[class*="MuiPopover-paper"] [role="button"]').forEach(btn => {
+      let id = null;
+      try { id = findRowId(btn, 'characterId'); } catch {}
+      if (id) btn.dataset.ccfCharId = id;
+      else delete btn.dataset.ccfCharId;
+    });
+  });
+
+  // 메시지에는 캐릭터 ID가 없으므로 이름 + 작성자로 찾고, 그래도 여러 명이면 프로필 이미지(모든 표정 포함)와
+  // 색으로 좁힌다. 끝까지 구분되지 않으면 같은 작성자의 같은 이름을 한 묶음으로 본다.
+  function findSpeaker(m, chars) {
+    let found = chars.filter(c => c.name === m.name && c.owner === m.from);
+    const icon = m.iconUrl || null;
+    const narrow = test => {
+      if (found.length < 2) return;
+      const hit = found.filter(test);
+      if (hit.length) found = hit;
+    };
+    narrow(c => (c.iconUrl || null) === icon || (icon && (c.faces || []).some(f => (f.iconUrl || f.url) === icon)));
+    narrow(c => c.color === m.color);
+    return found.length === 1 ? found[0]._id : `${m.from}|${m.name}`;
+  }
+
   // 채팅 로그의 각 메시지에 고유 ID와 실제 작성 시각(ms)을 표시 — 화면에는 "오늘 16:11"이나 "2026/07/23"처럼
   // 잘린 시각만 나와서 정확한 시간순 정렬에 쓸 수 없다. (수정한 대사도 처음 쓴 시각 기준)
   function toMillis(t) {
@@ -77,13 +102,20 @@
     return null;
   }
   window.addEventListener('__ccfolia_tag_messages', () => {
-    let messages = null;
-    try { messages = findStore()?.getState()?.entities?.roomMessages?.entities; } catch {}
+    let messages = null, chars = [];
+    try {
+      const entities = findStore()?.getState()?.entities;
+      messages = entities?.roomMessages?.entities;
+      chars = Object.values(entities?.roomCharacters?.entities || {}).filter(Boolean);
+    } catch {}
     document.querySelectorAll('ul[role="log"] [class*="MuiListItem-root"]').forEach(item => {
-      let id = null, time = null;
+      let id = null, time = null, speaker = null;
       try { id = findRowId(item, 'messageId'); time = toMillis(messages?.[id]?.createdAt); } catch {}
+      try { if (messages?.[id]) speaker = findSpeaker(messages[id], chars); } catch {}
       if (id) item.dataset.ccfMsgId = id;
       else delete item.dataset.ccfMsgId;
+      if (speaker) item.dataset.ccfMsgSpeaker = speaker;
+      else delete item.dataset.ccfMsgSpeaker;
       if (time !== null) item.dataset.ccfMsgTime = String(time);
       else delete item.dataset.ccfMsgTime; // 재활용된 요소에 이전 메시지의 시각이 남지 않게
     });
