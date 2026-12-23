@@ -6,6 +6,12 @@ chrome.storage.sync.get({ extension_enabled: true }, d => {
   updateStatus(d.extension_enabled);
 });
 
+// 툴바 아이콘을 누르면(= 이 팝업이 열리면) 현재 탭에서 닫아 둔 플로팅 창을 다시 연다.
+// 더블클릭 이벤트는 브라우저가 제공하지 않지만, 첫 클릭에 열리므로 더블클릭해도 똑같이 동작한다.
+chrome.tabs.query({ active: true, currentWindow: true }).then(([tab]) => {
+  if (tab?.id) return chrome.tabs.sendMessage(tab.id, { type: 'SHOW_FLOAT' });
+}).catch(() => {}); // CCFOLIA가 아닌 탭이면 받을 곳이 없으므로 무시
+
 toggle.addEventListener('change', () => {
   const enabled = toggle.checked;
   chrome.storage.sync.set({ extension_enabled: enabled });

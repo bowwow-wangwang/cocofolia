@@ -98,6 +98,13 @@ function showFloatToast(msg, type) {
       return true;
     }
 
+    // 툴바의 확장 아이콘을 누름 → 닫아 둔 플로팅 창 다시 열기
+    if (msg.type === "SHOW_FLOAT") {
+      if (roomWatcher.extensionEnabled) floatingPanel.reopen();
+      sendResponse({ ok: roomWatcher.extensionEnabled });
+      return true;
+    }
+
     if (msg._from !== "manager") return;
 
     switch (msg.type) {

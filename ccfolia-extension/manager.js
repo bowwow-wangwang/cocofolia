@@ -657,7 +657,7 @@ document.getElementById("btn-minimize").addEventListener("click", () => {
   const isCollapsed = document.body.classList.toggle("collapsed");
   const btn = document.getElementById("btn-minimize");
   btn.innerHTML = isCollapsed ? ICONS.maximize : ICONS.minimize;
-  btn.title = isCollapsed ? "열기" : "접기";
+  btn.title = isCollapsed ? "펼치기" : "접기";
 
   chrome.windows.getCurrent(win => {
     chrome.windows.update(win.id, {

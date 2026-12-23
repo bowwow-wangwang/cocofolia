@@ -99,7 +99,7 @@ class FloatingPanel {
       #ccf-float-toast.show { opacity:1;transform:translateX(-50%) translateY(0); }
       #ccf-float-toast.success { border-color:var(--accent);color:var(--accent); }
       #ccf-float-toast.error { border-color:#ff6b5b;color:#ff6b5b; }
-      #ccf-float.external-mode { display:none !important; }
+      #ccf-float.external-mode, #ccf-float.user-closed { display:none !important; }
       .ccff-char.dragging { opacity:0.4; }
       .ccff-folder-header.drag-over { background:rgba(var(--accent-rgb),0.25) !important; border-color:var(--accent) !important; }
       .ccff-folder-body.drag-over { background:rgba(var(--accent-rgb),0.08); }
@@ -334,6 +334,7 @@ class FloatingPanel {
         <button class="ccf-fb" id="ccf-float-capture" title="장면 캡처">${ICONS.camera}</button>
         <button class="ccf-fb accent" id="ccf-float-external" title="외부 창으로 열기">${ICONS.externalLink}</button>
         <button class="ccf-fb" id="ccf-float-minimize" title="접기">${ICONS.minimize}</button>
+        <button class="ccf-fb" id="ccf-float-close" title="닫기 (툴바의 확장 아이콘을 누르면 다시 열림)">${ICONS.close}</button>
       </div>
       <div id="ccf-float-body">
         <div id="ccf-float-search-row">
@@ -477,13 +478,22 @@ class FloatingPanel {
     // 접기 (커스텀 리사이즈 높이는 보존했다가 펼칠 때 복원)
     el.querySelector('#ccf-float-minimize').addEventListener('click', () => {
       const isMin = el.classList.toggle('minimized');
-      el.querySelector('#ccf-float-minimize').innerHTML = isMin ? ICONS.maximize : ICONS.minimize;
+      const btn = el.querySelector('#ccf-float-minimize');
+      btn.innerHTML = isMin ? ICONS.maximize : ICONS.minimize;
+      btn.title = isMin ? '펼치기' : '접기';
       if (isMin) {
         el.dataset.expandedHeight = el.style.height || '420px';
         el.style.height = 'auto';
       } else {
         el.style.height = el.dataset.expandedHeight || '420px';
       }
+    });
+
+    // 닫기 — 확장은 켜 둔 채 이 탭의 창만 숨긴다. 툴바의 확장 아이콘을 누르면
+    // popup.js가 SHOW_FLOAT를 보내 다시 연다 (새로고침하거나 확장을 껐다 켜도 다시 보임).
+    el.querySelector('#ccf-float-close').addEventListener('click', () => {
+      el.classList.add('user-closed');
+      this.showPageNotice('창을 닫았습니다. 브라우저 툴바의 확장 아이콘을 누르면 다시 열립니다.');
     });
 
     // 재스캔
@@ -586,6 +596,18 @@ class FloatingPanel {
     const roomId = getRoomId();
     if (!roomId) return;
     chrome.storage.local.set({ [`room_folders_${roomId}`]: this.floatFolders });
+  }
+
+  // 플로팅 패널이 닫혀 토스트를 쓸 수 없을 때 화면 하단에 잠깐 띄우는 안내
+  showPageNotice(msg) {
+    document.getElementById('ccf-page-notice')?.remove();
+    const n = document.createElement('div');
+    n.id = 'ccf-page-notice';
+    n.textContent = msg;
+    n.style.cssText = 'position:fixed;left:50%;bottom:32px;transform:translateX(-50%);z-index:2147483647;max-width:90vw;' +
+      'padding:10px 16px;border-radius:8px;background:#222;color:#fff;font-size:13px;box-shadow:0 4px 16px rgba(0,0,0,.5);pointer-events:none;';
+    document.body.appendChild(n);
+    setTimeout(() => n.remove(), 5000);
   }
 
   showToast(msg, type = '') {
@@ -842,10 +864,18 @@ class FloatingPanel {
     this.renderFloat();
   }
 
+  // 닫기(×)로 숨긴 창을 다시 연다
+  reopen() {
+    if (!this.$float?.classList.contains('user-closed')) return;
+    document.getElementById('ccf-page-notice')?.remove();
+    this.setVisible(true);
+  }
+
   setVisible(visible) {
     if (!this.$float) return;
     this.$float.style.display = visible ? '' : 'none';
     if (!visible) return;
+    this.$float.classList.remove('user-closed');
     // 확장을 끌 때 외부 창도 닫히므로, 다시 켜면 플로팅 패널이 숨은 채로 남지 않게 복원한다
     if (this.$float.classList.contains('external-mode')) {
       this.restoreFromExternalMode();
@@ -865,7 +895,7 @@ class FloatingPanel {
       this.$float.style.height = this.$float.dataset.expandedHeight || '420px';
     }
     const minBtn = document.getElementById('ccf-float-minimize');
-    if (minBtn) minBtn.innerHTML = ICONS.minimize;
+    if (minBtn) { minBtn.innerHTML = ICONS.minimize; minBtn.title = '접기'; }
     this.hooks.autofillLabeler.updateButton();
     // 매니저 창이 열려있는 동안(display:none)에는 레이아웃이 없어 clientWidth가 항상 0이라
     // 그 사이에 들어온 크롭 적용이 무시된 채로 그려졌을 수 있다 — 다시 보이는 지금 시점에
