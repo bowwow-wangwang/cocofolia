@@ -672,6 +672,11 @@ $search.addEventListener("input", e => { state.search = e.target.value; render()
 loadFromStorage();
 loadCaptureState();
 
+// ── 확장을 끄면 외부 창도 닫기 ───────────────────────────────
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === "sync" && changes.extension_enabled?.newValue === false) window.close();
+});
+
 // ── 창 닫힐 때 content script에 알리기 ──────────────────────
 window.addEventListener("beforeunload", () => {
   chrome.runtime.sendMessage({ type: "MANAGER_WINDOW_CLOSED" }).catch(() => {});

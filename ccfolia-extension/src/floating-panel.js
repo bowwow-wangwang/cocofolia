@@ -843,7 +843,16 @@ class FloatingPanel {
   }
 
   setVisible(visible) {
-    if (this.$float) this.$float.style.display = visible ? '' : 'none';
+    if (!this.$float) return;
+    this.$float.style.display = visible ? '' : 'none';
+    if (!visible) return;
+    // 확장을 끌 때 외부 창도 닫히므로, 다시 켜면 플로팅 패널이 숨은 채로 남지 않게 복원한다
+    if (this.$float.classList.contains('external-mode')) {
+      this.restoreFromExternalMode();
+    } else if (this.floatActive) {
+      // 숨겨진 동안에는 너비가 0이라 크롭이 틀리게 그려졌을 수 있어 다시 그린다
+      this.renderFloatSubPanel(this.floatChars.find(c => c.id === this.floatActive) || null);
+    }
   }
 
   // 매니저 외부 창이 닫혔을 때 플로팅 패널을 원래 상태로 복원
