@@ -201,8 +201,10 @@ function selectChar(c) {
   saveActive();
   render();
   renderSubPanel(c);
-  toContent({ type: "SWITCH_CHARACTER", originalName: c.originalName || c.name });
-  showToast(c.name, "success");
+  toContentWithResponse({ type: "SWITCH_CHARACTER", originalName: c.originalName || c.name }).then(resp => {
+    if (resp?.ok) showToast(c.name, "success");
+    else showToast(resp?.note || `${c.name} 전환 실패 — 재스캔해 주세요`, "error");
+  });
 }
 
 // ── 서브패널 렌더 ────────────────────────────────────────────

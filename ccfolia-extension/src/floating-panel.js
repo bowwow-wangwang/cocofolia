@@ -683,8 +683,10 @@ class FloatingPanel {
       if (roomId) chrome.storage.local.set({ [`room_active_${roomId}`]: c.id });
       this.renderFloat();
       this.renderFloatSubPanel(c);
-      this.hooks.characterSync.switchCharacter(c.originalName || c.name);
-      this.showToast(c.name, 'success');
+      this.hooks.characterSync.switchCharacter(c.originalName || c.name).then(ok => {
+        if (ok) this.showToast(c.name, 'success');
+        else this.showToast(`${c.name} 전환 실패 — 재스캔해 주세요`, 'error');
+      });
     });
     return el;
   }

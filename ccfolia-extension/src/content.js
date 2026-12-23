@@ -103,7 +103,7 @@ function showFloatToast(msg, type) {
     switch (msg.type) {
       case "SWITCH_CHARACTER":
         if (!roomWatcher.extensionEnabled) { sendResponse({ ok: false, note: "확장이 꺼져 있습니다" }); break; }
-        sendResponse({ ok: characterSync.switchCharacter(msg.originalName) });
+        characterSync.switchCharacter(msg.originalName).then(ok => sendResponse({ ok }));
         break;
       case "RESCAN":
         if (!roomWatcher.extensionEnabled) { sendResponse({ ok: false, note: "확장이 꺼져 있습니다" }); break; }

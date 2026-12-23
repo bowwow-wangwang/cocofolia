@@ -10,6 +10,8 @@ class CharacterSync {
     this.dialogObserver = null;
     this.scanDebounceTimer = null;
     this.watchedButtons = new Set();
+    this.syncSeq = 0;          // 겹친 동기화 중 마지막 것만 저장하기 위한 번호
+    this.rowsSeenRoomId = null; // 이번 접속에서 캐릭터 행을 실제로 본 방 (전원 삭제 판별용)
   }
 
   // ── CCFOLIA 패널 감지 ────────────────────────────────────────
@@ -54,6 +56,7 @@ class CharacterSync {
 
   scanRawNames() {
     const rawEntries = [];
+    window.dispatchEvent(new Event('__ccfolia_tag_rows'));
     // 1순위: 토큰 추가/삭제 버튼(aria-label)이 있는 <li>만 정확히 골라서 스캔.
     // "토큰으로써 화면에 추가"(아직 배치 안 됨)와 "토큰을 화면에서 삭제"(이미 배치됨) 둘 다 체크하므로
     // 캐릭터가 화면에 배치되어 있는지 여부와 무관하게 잡힌다.
@@ -65,7 +68,7 @@ class CharacterSync {
       )) return;
       const nameEl = li.querySelector('[class*="MuiListItemText-primary"],[class*="ListItemText-primary"]');
       const name = this.stripTrailingTimestamp(nameEl?.textContent || "");
-      if (name && name.length <= 50) rawEntries.push({ name, iconUrl: this.findAvatarIconUrl(li) });
+      if (name && name.length <= 50) rawEntries.push({ name, iconUrl: this.findAvatarIconUrl(li), ccfId: li.dataset.ccfCharId || null });
     });
 
     // 폴백: 위 방식으로 하나도 못 찾았을 때만 — 헤더(h6) 기준으로 패널을 추정해 광범위하게 스캔
@@ -86,11 +89,45 @@ class CharacterSync {
           const name = this.stripTrailingTimestamp(el.textContent);
           if (!name || name.length > 50) return;
           const li = el.closest('li');
-          rawEntries.push({ name, iconUrl: this.findAvatarIconUrl(li) });
+          rawEntries.push({ name, iconUrl: this.findAvatarIconUrl(li), ccfId: li?.dataset.ccfCharId || null });
         });
       }
     }
+    if (rawEntries.length > 0) this.rowsSeenRoomId = getRoomId();
     return rawEntries;
+  }
+
+  // 스캔 결과가 저장된 목록과 다른지 — 인원수뿐 아니라 이름/아이콘/순서 변경도 감지한다.
+  // 이번 스캔에서 못 읽은 값(null)은 syncAndSend가 이전 값을 유지하므로 비교하지 않는다
+  // (비교하면 동기화해도 계속 "다름"으로 나와 반복 실행된다).
+  hasListChanged(rawEntries, saved) {
+    if (rawEntries.length !== saved.length) return true;
+    return rawEntries.some((entry, i) => {
+      const cur = saved[i];
+      return entry.name !== (cur.originalName || cur.name) ||
+        (!!entry.iconUrl && entry.iconUrl !== cur.iconUrl) ||
+        (!!entry.ccfId && entry.ccfId !== cur.ccfId);
+    });
+  }
+
+  // 마지막 캐릭터까지 삭제된 경우 목록을 비운다. 로딩 중이거나 방을 나가는 중에 목록이 잠깐
+  // 비어 보이는 것과 구분하기 위해, 이번 접속에서 행을 본 적이 있고 목록 창이 떠 있으며
+  // 저장된 캐릭터가 전부 store에서도 사라졌을 때만 처리한다.
+  async clearIfAllDeleted(roomId) {
+    const isListOpen = () => [...document.querySelectorAll('h6')].some(h =>
+      /캐릭터 목록|キャラクター一覧/.test(h.textContent) && isVisible(h) && isInViewport(h));
+    if (this.rowsSeenRoomId !== roomId || !isListOpen()) return;
+    const storeData = await this.readAllCharactersFromStore();
+    if (!storeData || getRoomId() !== roomId || !isListOpen() || this.scanRawNames().length > 0) return;
+    chrome.storage.local.get([KEY.chars(roomId), KEY.folders(roomId)], res => {
+      const cur = res[KEY.chars(roomId)] || [];
+      if (cur.length === 0 || !cur.every(c => c.ccfId && !storeData.byId[c.ccfId])) return;
+      this.syncSeq++; // 진행 중이던 이전 동기화가 지운 캐릭터를 되살리지 않게 한다
+      const folders = (res[KEY.folders(roomId)] || []).map(f => ({ ...f, charIds: [] }));
+      chrome.storage.local.set({ [KEY.chars(roomId)]: [], [KEY.folders(roomId)]: folders, [KEY.active(roomId)]: null });
+      this.hooks.toManager({ type: "SYNC_DATA", roomId, characters: [], folders, activeChar: null });
+      this.hooks.updateFloatUI([], folders, null);
+    });
   }
 
   // ── Redux store에서 캐릭터 전체 데이터 읽기 ─────────────────
@@ -105,12 +142,8 @@ class CharacterSync {
       function handler(e) {
         clearTimeout(timeout);
         window.removeEventListener('__ccfolia_store_response', handler);
-        const data = e.detail;
-        if (data && Object.keys(data).length > 0) {
-          resolve(data);
-        } else {
-          resolve(null);
-        }
+        // null은 store가 아직 준비되지 않았다는 뜻 — 스탠딩이 없는 것과는 구분된다
+        resolve(e.detail || null);
       }
 
       window.addEventListener('__ccfolia_store_response', handler);
@@ -148,7 +181,8 @@ class CharacterSync {
   }
 
   // ── 화자 전환 ────────────────────────────────────────────────
-  switchCharacter(originalName) {
+  // 실제로 전환 항목을 클릭했으면 true, 못 찾았으면 false로 끝나는 Promise를 돌려준다.
+  async switchCharacter(originalName) {
     const selectBtn =
       document.querySelector('[aria-label="캐릭터 선택"]') ||
       document.querySelector('[aria-label="キャラクター選択"]') ||
@@ -156,13 +190,14 @@ class CharacterSync {
     if (!selectBtn) return false;
     if (document.querySelector('[class*="MuiPopover-paper"]')) return this.clickInPopover(originalName);
     selectBtn.click();
-    let attempts = 0;
-    const timer = setInterval(() => {
-      attempts++;
-      if (this.clickInPopover(originalName)) clearInterval(timer);
-      else if (attempts >= 15) clearInterval(timer);
-    }, 100);
-    return true;
+    for (let attempts = 0; attempts < 15; attempts++) {
+      await new Promise(r => setTimeout(r, 100));
+      if (this.clickInPopover(originalName)) return true;
+    }
+    // 못 찾았으면 우리가 연 선택 창이 화면을 가린 채 남지 않게 닫는다
+    document.querySelector('[class*="MuiPopover-paper"]')?.parentElement
+      ?.querySelector('[class*="MuiBackdrop-root"]')?.click();
+    return false;
   }
 
   clickInPopover(originalName) {
@@ -182,9 +217,11 @@ class CharacterSync {
     if (!rawEntries || rawEntries.length === 0) return;
     const roomId = getRoomId();
     if (!roomId) return;
+    const seq = ++this.syncSeq;
 
     // Redux store에서 faces 데이터 읽기 (재시도 포함)
     const storeData = await this.readAllCharactersFromStoreWithRetry();
+    if (seq !== this.syncSeq || getRoomId() !== roomId) return; // 기다리는 사이 더 새로운 스캔이 있었거나 방을 나감
 
     chrome.storage.local.get([KEY.chars(roomId), KEY.folders(roomId), KEY.active(roomId)], result => {
       const existing = result[KEY.chars(roomId)] || [];
@@ -205,30 +242,44 @@ class CharacterSync {
           nameIdx[entry.name] = (nameIdx[entry.name] || 0) + 1;
           if (nameIdx[entry.name] > 1) name = `${entry.name} #${nameIdx[entry.name]}`;
         }
-        return { originalName: entry.name, name, iconUrl: entry.iconUrl, index: i };
+        return { originalName: entry.name, name, iconUrl: entry.iconUrl, ccfId: entry.ccfId || null, index: i };
       });
 
-      // 원본 이름(originalName) 기준 매칭 — 예전엔 배열 순서(인덱스)로 매칭했는데, 그러면
+      // 1순위: CCFOLIA 고유 ID로 매칭 — 이름을 바꿔도 폴더/크롭/선택 상태가 유지된다.
+      const matched = new Map();
+      const used = new Set();
+      incoming.forEach(inc => {
+        const ex = inc.ccfId && existing.find(e => e.ccfId === inc.ccfId && !used.has(e));
+        if (ex) { matched.set(inc, ex); used.add(ex); }
+      });
+
+      // 2순위(ID가 없는 예전 저장 데이터 등): 원본 이름(originalName) 기준 매칭 — 예전엔 배열 순서(인덱스)로 매칭했는데, 그러면
       // CCFOLIA 쪽 캐릭터 목록 순서가 스캔 사이에 바뀌기만 해도(추가/삭제/정렬 변경 등) 전혀
       // 상관없는 캐릭터의 faces/아이콘/크롭 영역이 엉뚱하게 붙어버리는 문제가 있었다.
       // 이름이 같은 캐릭터가 여러 명일 수도 있어 이름별로 큐를 만들어 순서대로 하나씩 소비한다.
       const existingByName = new Map();
       existing.forEach(ex => {
+        if (used.has(ex)) return;
         const key = ex.originalName || ex.name;
         if (!existingByName.has(key)) existingByName.set(key, []);
         existingByName.get(key).push(ex);
       });
 
       const newChars = incoming.map(inc => {
-        const bucket = existingByName.get(inc.originalName);
-        const ex = (bucket && bucket.length > 0) ? bucket.shift() : null;
+        let ex = matched.get(inc) || null;
+        if (!ex) {
+          // 양쪽 다 ID가 있는데 서로 다르면 이름만 같은 다른 캐릭터이므로 제외한다
+          const bucket = existingByName.get(inc.originalName) || [];
+          const at = bucket.findIndex(e => !(e.ccfId && inc.ccfId));
+          if (at >= 0) ex = bucket.splice(at, 1)[0];
+        }
         const id = ex ? ex.id : `char_${inc.index}_${Date.now()}`;
 
         // Redux store에서 faces 읽기 (있으면 우선, 없으면 기존 유지)
         let faces = ex?.faces || [];
-        if (storeData?.[inc.originalName]?.faces?.length > 0) {
-          faces = storeData[inc.originalName].faces;
-        }
+        const ccfId = inc.ccfId || ex?.ccfId || null;
+        const stored = ccfId ? storeData?.byId[ccfId] : storeData?.byName[inc.originalName];
+        if (stored) faces = stored.faces;
 
         // 목록의 아바타 이미지 — 이번 스캔에서 못 찾았으면(순간적 폴백 아이콘 등) 이전 값 유지
         const iconUrl = inc.iconUrl || ex?.iconUrl || null;
@@ -236,7 +287,7 @@ class CharacterSync {
         // 사용자가 설정해둔 값이 재스캔/새로고침마다 조용히 사라진다.
         const cropRegion = ex?.cropRegion || null;
 
-        return { id, name: inc.name, originalName: inc.originalName, faces, iconUrl, cropRegion };
+        return { id, ccfId, name: inc.name, originalName: inc.originalName, faces, iconUrl, cropRegion };
       });
 
       // 제거된 캐릭터 폴더에서도 정리
@@ -286,17 +337,12 @@ class CharacterSync {
   startPanelWatcher(roomId) {
     if (this.panelScanObserver) this.panelScanObserver.disconnect();
     let lastOpen = this.isCharacterPanelOpen();
+    let justOpened = false;
     this.panelScanObserver = new MutationObserver(() => {
       if (!isContextValid()) { this.panelScanObserver.disconnect(); return; }
       const nowOpen = this.isCharacterPanelOpen();
       if (!lastOpen && nowOpen) {
-        clearTimeout(this.scanDebounceTimer);
-        this.scanDebounceTimer = setTimeout(() => {
-          // 패널이 열린 시점 = React 완전 마운트 → 바로 읽기
-          const r = this.scanRawNames();
-          if (r.length > 0) this.syncAndSend(r);
-          this.attachButtonWatchers();
-        }, 400);
+        justOpened = true; // 패널을 새로 열었으면 목록이 같아도 스탠딩까지 한 번 새로 읽는다
       }
       if (nowOpen) {
         this.attachButtonWatchers();
@@ -306,13 +352,22 @@ class CharacterSync {
           const r = this.scanRawNames();
           chrome.storage.local.get([KEY.chars(roomId)], res => {
             const cur = res[KEY.chars(roomId)] || [];
-            if (r.length > 0 && r.length !== cur.length) this.syncAndSend(r);
+            if (r.length > 0 && (justOpened || this.hasListChanged(r, cur))) {
+              justOpened = false;
+              this.syncAndSend(r);
+            }
           });
         }, 600);
+      } else if (this.rowsSeenRoomId === roomId) {
+        clearTimeout(this.scanDebounceTimer);
+        this.scanDebounceTimer = setTimeout(() => this.clearIfAllDeleted(roomId), 600);
       }
       lastOpen = nowOpen;
     });
-    this.panelScanObserver.observe(document.body, { childList: true, subtree: true });
+    // 이름 변경은 텍스트 노드 값만, 아이콘 변경은 src만 바뀌므로 childList만으로는 감지되지 않는다
+    this.panelScanObserver.observe(document.body, {
+      childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['src'],
+    });
   }
 
   // 편집창 열림 감시 → faces 저장
