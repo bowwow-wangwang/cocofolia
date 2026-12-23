@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "CCFOLIA 캐릭터 매니저",
-  "version": "5.6.0",
+  "version": "5.6.1",
   "homepage_url": "https://github.com/bowwow-wangwang/cocofolia/tree/main/ccfolia-extension-whale",
   "description": "CCFOLIA 방별 캐릭터를 폴더로 정리하고 원클릭으로 화자를 전환합니다. 스탠딩 미리보기 크기·크롭 영역을 직접 조절하고, 색상 테마도 자유롭게 꾸밀 수 있습니다. (네이버 웨일 지원)",
   "permissions": ["storage", "tabs", "windows"],

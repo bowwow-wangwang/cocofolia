@@ -19,6 +19,17 @@ function getRoomTitle() {
   return '';
 }
 
+// 대사 본문만 읽는다. 수정한 대사 끝에 CCFOLIA가 붙이는 "[편집 완료]"는 본문 글자가 아니라
+// 별도의 caption span이므로 그 요소만 뺀다 — 글자로 찾아 지우지 않기 때문에 사용자가 직접 친
+// "[편집 완료]"나 괄호 지문은 그대로 남고, 다른 언어의 표시도 똑같이 빠진다.
+function getMessageText(textEl) {
+  const last = textEl.lastElementChild;
+  const isEditedMark = last && last === textEl.lastChild &&
+    last.matches('span[class*="MuiTypography-caption"]') && /^\s*\[[^\]]+\]\s*$/.test(last.textContent);
+  if (!isEditedMark) return textEl.textContent;
+  return [...textEl.childNodes].slice(0, -1).map(n => n.textContent).join('');
+}
+
 class CaptureSelection {
   constructor(hooks) {
     this.hooks = hooks;
@@ -60,28 +71,30 @@ class CaptureSelection {
     return segments;
   }
 
-  // 가상 스크롤 wrapper의 translateY(Npx)를 절대 순번으로 사용
-  // 같은 translateY 블록 안에 여러 메시지(data-index)가 함께 묶여 들어오는 경우가 있어서
-  // translateY만으로는 그 안의 순서를 구분하지 못한다(전부 같은 값이 되어 정렬이 동률 →
-  // 결국 체크한 순서로 보임). translateY로 큰 블록 순서를 잡고, 그 안에서는 data-index로
-  // 순서를 세분화한다.
+  // 채팅 로그 안에서의 순번 — 가상 스크롤 래퍼의 data-index(위에서부터 0, 1, 2...)를 쓴다.
+  // 예전엔 translateY(Npx) 좌표를 읽었는데 CCFOLIA가 translate3d로 바꾸면서 읽지 못하게 됐다.
   extractMessageOrder(item) {
-    const indexWrapper = item.parentElement; // data-index="N" 래퍼
-    const idxAttr = indexWrapper?.getAttribute('data-index');
-    const dataIndex = idxAttr !== null && idxAttr !== undefined ? parseInt(idxAttr, 10) : 0;
-    const posWrapper = indexWrapper?.parentElement; // translateY(Npx) 래퍼
-    const t = posWrapper?.style?.transform || '';
-    const m = t.match(/translateY\((-?[\d.]+)px\)/);
-    if (!m) return null;
-    return parseFloat(m[1]) * 100000 + (Number.isFinite(dataIndex) ? dataIndex : 0);
+    const index = parseInt(item.closest('[data-index]')?.getAttribute('data-index'), 10);
+    return Number.isFinite(index) ? index : null;
+  }
+
+  // 실제 작성 시각 — inject.js가 CCFOLIA 데이터에서 읽어 준 값을 우선 쓰고(이벤트는 동기로 처리된다),
+  // 못 읽었을 때만 화면의 글자를 해석한다.
+  getMessageTime(item, timeText) {
+    window.dispatchEvent(new Event('__ccfolia_tag_messages'));
+    const exact = Number(item.dataset.ccfMsgTime);
+    return exact > 0 ? exact : this.parseMessageTimestamp(timeText);
   }
 
   // 화면에 보이는 "오늘/어제 HH:MM" 같은 상대 시각 텍스트를 실제 타임스탬프로 변환한다.
-  // 같은 탭 안에서의 위치(translateY/data-index)는 탭이 다르면 서로 비교가 안 되므로,
+  // 오래된 메시지는 "2026/07/23"처럼 날짜만 나온다(그날 0시로 취급).
+  // 같은 탭 안에서의 위치(data-index)는 탭이 다르면 서로 비교가 안 되므로,
   // 여러 탭에서 고른 메시지를 시간순으로 올바르게 섞으려면 이 값이 필요하다.
   // 분 단위까지만 파싱 가능(초 단위 정보는 화면에 없음) — 실패하면 null.
   parseMessageTimestamp(timeText) {
     if (!timeText) return null;
+    const ymd = timeText.match(/(\d{4})\/(\d{1,2})\/(\d{1,2})(?:\s+(\d{1,2}):(\d{2}))?\s*$/);
+    if (ymd) return new Date(+ymd[1], +ymd[2] - 1, +ymd[3], +(ymd[4] || 0), +(ymd[5] || 0)).getTime();
     const m = timeText.match(/(오늘|어제|今日|昨日)?\s*(\d{1,2}):(\d{2})\s*$/);
     if (!m) return null;
     const hour = parseInt(m[2], 10);
@@ -117,7 +130,7 @@ class CaptureSelection {
     // 이렇게 안 하면 재활용된 요소에 이전(다른 탭) 메시지의 체크 상태가 그대로 남는다.
     const name = (nameEl.childNodes[0]?.textContent || '').trim();
     const timeText = nameEl.querySelector('span')?.textContent.trim() || '';
-    const text = textEl.textContent;
+    const text = getMessageText(textEl);
     const id = this.messageSyntheticId(name, timeText, text);
     chk.dataset.capId = id;
     chk.classList.toggle('checked', this.captureSelections.has(id));
@@ -178,7 +191,7 @@ class CaptureSelection {
   toggleCaptureSelect(chk, nameEl, textEl, item) {
     const name = (nameEl.childNodes[0]?.textContent || '').trim();
     const timeText = nameEl.querySelector('span')?.textContent.trim() || '';
-    const text = textEl.textContent;
+    const text = getMessageText(textEl);
     const id = this.messageSyntheticId(name, timeText, text);
 
     if (this.captureSelections.has(id)) {
@@ -186,7 +199,7 @@ class CaptureSelection {
       chk.classList.remove('checked');
     } else {
       const posOrder = this.extractMessageOrder(item);
-      const timeOrder = this.parseMessageTimestamp(timeText);
+      const timeOrder = this.getMessageTime(item, timeText);
       // 대화에 실제로 표시되는 프로필(아바타) 이미지를 그대로 사용 — 빈 아바타(blank.gif)는 제외
       const avatarImg = item.querySelector('img[class*="MuiAvatar-img"]');
       const faceImg = (avatarImg && avatarImg.src && !/\/blank\.gif$/.test(avatarImg.src)) ? avatarImg.src : null;
