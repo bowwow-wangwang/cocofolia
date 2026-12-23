@@ -22,12 +22,19 @@ function getRoomTitle() {
 // 대사 본문만 읽는다. 수정한 대사 끝에 CCFOLIA가 붙이는 "[편집 완료]"는 본문 글자가 아니라
 // 별도의 caption span이므로 그 요소만 뺀다 — 글자로 찾아 지우지 않기 때문에 사용자가 직접 친
 // "[편집 완료]"나 괄호 지문은 그대로 남고, 다른 언어의 표시도 똑같이 빠진다.
-function getMessageText(textEl) {
+function getMessageNodes(textEl) {
   const last = textEl.lastElementChild;
   const isEditedMark = last && last === textEl.lastChild &&
     last.matches('span[class*="MuiTypography-caption"]') && /^\s*\[[^\]]+\]\s*$/.test(last.textContent);
-  if (!isEditedMark) return textEl.textContent;
-  return [...textEl.childNodes].slice(0, -1).map(n => n.textContent).join('');
+  const nodes = [...textEl.childNodes];
+  return isEditedMark ? nodes.slice(0, -1) : nodes;
+}
+function getMessageText(textEl) {
+  return getMessageNodes(textEl).map(n => n.textContent).join('');
+}
+// 주사위 결과("(1D100<=75) ... ＞ 56 ＞ 보통 성공")는 CCFOLIA가 본문 뒤에 별도의 body2 span으로 붙인다.
+function isDiceResult(node) {
+  return node.nodeType === Node.ELEMENT_NODE && node.matches('span[class*="MuiTypography-body2"]');
 }
 
 class CaptureSelection {
@@ -72,6 +79,22 @@ class CaptureSelection {
     return segments;
   }
 
+  // 주사위 결과는 안에 괄호가 있어도 지문으로 나누지 않고 통째로 한 덩어리(dice)로 둔다
+  buildSegments(textEl) {
+    const segments = [];
+    let buf = '';
+    const flush = () => { if (buf.trim()) segments.push(...this.parseMessageSegments(buf)); buf = ''; };
+    for (const node of getMessageNodes(textEl)) {
+      if (!isDiceResult(node)) { buf += node.textContent; continue; }
+      flush();
+      // 반복 굴림(x3 1D4)은 "#1\n결과\n\n#2\n결과"로 오므로 "#1 결과"씩 한 줄로 붙인다
+      const text = node.textContent.trim().replace(/^(#\d+)\n/gm, '$1 ').replace(/\n{2,}/g, '\n');
+      if (text) segments.push({ type: 'dice', text });
+    }
+    flush();
+    return segments;
+  }
+
   // 채팅 로그 안에서의 순번 — 가상 스크롤 래퍼의 data-index(위에서부터 0, 1, 2...)를 쓴다.
   // 예전엔 translateY(Npx) 좌표를 읽었는데 CCFOLIA가 translate3d로 바꾸면서 읽지 못하게 됐다.
   extractMessageOrder(item) {
@@ -112,6 +135,11 @@ class CaptureSelection {
     if (!nameEl || !textEl) return;
 
     let chk = item.querySelector('.ccf-capchk');
+    // 내용을 지운 대사는 캡처하면 이름만 있는 빈칸이 되므로 선택할 수 없게 한다
+    if (!getMessageText(textEl).trim()) {
+      if (chk) { this.captureSelections.delete(chk.dataset.capId); chk.remove(); this.updateCaptureBar(); }
+      return;
+    }
     if (!chk) {
       if (!item.style.position) item.style.position = 'relative';
       chk = document.createElement('button');
@@ -202,6 +230,7 @@ class CaptureSelection {
     const textEl = item.querySelector('p[class*="MuiListItemText-secondary"]');
     return {
       nameEl,
+      textEl,
       name: (nameEl.childNodes[0]?.textContent || '').trim(),
       timeText: nameEl.querySelector('span')?.textContent.trim() || '',
       text: getMessageText(textEl),
@@ -217,7 +246,7 @@ class CaptureSelection {
   }
 
   buildSelection(item) {
-    const { nameEl, name, timeText, text } = this.readMessage(item);
+    const { nameEl, textEl, name, timeText } = this.readMessage(item);
     const posOrder = this.extractMessageOrder(item);
     // 대화에 실제로 표시되는 프로필(아바타) 이미지를 그대로 사용 — 빈 아바타(blank.gif)는 제외
     const avatarImg = item.querySelector('img[class*="MuiAvatar-img"]');
@@ -225,7 +254,8 @@ class CaptureSelection {
     return {
       name,
       color: nameEl.style.color || null,
-      segments: this.parseMessageSegments(text),
+      // 비밀 주사위도 화면에 보이는 그대로 담는다 (굴린 사람은 결과, 다른 참가자는 "Secret dice")
+      segments: this.buildSegments(textEl),
       posOrder: posOrder !== null ? posOrder : 1e9 + (this.captureOrderFallback++),
       timeOrder: this.getMessageTime(item, timeText),
       clickOrder: this.captureClickSeq++,

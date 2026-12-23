@@ -11,6 +11,9 @@ const CAP_WIDTH = 480, CAP_PADDING = 20, CAP_AVATAR = 44;
 // 모든 그리기 좌표는 그대로 CAP_WIDTH 등 논리 단위를 쓰고, ctx.scale로 한 번에 확대해서 그린다.
 const CAP_SCALE = 3;
 
+// 주사위 결과 — 대사(13px)보다 작게, 기울임 지문과 구분되도록 바로 세워서 그린다
+const CAP_DICE_FONT = '11px "Segoe UI","Noto Sans KR",sans-serif';
+
 class CaptureEditor {
   constructor(hooks) {
     this.hooks = hooks; // { captureSelection, bgCropEditor, gifExporter }
@@ -294,6 +297,7 @@ class CaptureEditor {
       ctx.font = '13px "Segoe UI","Noto Sans KR",sans-serif';
       const lines = [];
       it.segments.forEach(seg => {
+        ctx.font = seg.type === 'dice' ? CAP_DICE_FONT : '13px "Segoe UI","Noto Sans KR",sans-serif';
         this.wrapCanvasText(ctx, seg.text, textMaxWidth).forEach(l => lines.push({ type: seg.type, text: l }));
       });
       const height = Math.max(22 + lines.length * 19 + 16, CAP_AVATAR + 16);
@@ -350,10 +354,10 @@ class CaptureEditor {
 
       let ly = y + 22;
       lines.forEach(line => {
-        ctx.font = line.type === 'action'
-          ? 'italic 12px "Segoe UI","Noto Sans KR",sans-serif'
+        ctx.font = line.type === 'dice' ? CAP_DICE_FONT
+          : line.type === 'action' ? 'italic 12px "Segoe UI","Noto Sans KR",sans-serif'
           : '13px "Segoe UI","Noto Sans KR",sans-serif';
-        ctx.globalAlpha = line.type === 'action' ? 0.6 : 1;
+        ctx.globalAlpha = line.type === 'dialogue' ? 1 : 0.6;
         ctx.fillStyle = this.capTextColor;
         ctx.fillText(line.text, textX, ly);
         ly += 19;
